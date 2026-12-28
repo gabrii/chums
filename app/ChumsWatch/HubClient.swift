@@ -172,8 +172,8 @@ final class HubClient {
 
     private var base: String { Self.hosts[hostIndex % Self.hosts.count] }
 
-    /// Pings every address at once (4 s each) and keeps the first in the list that answers: the public one (Tailscale
-    /// Funnel), then 127.0.0.1 (the Simulator's hub; a real watch or iPhone drops it). Asked again whenever requests
+    /// Pings every address at once (4 s each) and keeps the first in the list that answers: the Mac's Tailscale
+    /// address, then 127.0.0.1 (the Simulator's hub; a real watch or iPhone drops it). Asked again whenever requests
     /// start failing.
     private func pickHost() async {
         let hosts = Self.hosts

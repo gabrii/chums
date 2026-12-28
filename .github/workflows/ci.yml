@@ -41,6 +41,8 @@ jobs:
         run: node tools/test-artifacts.mjs
       - name: Runtimes test (Codex, Copilot and ACP drivers against stand-ins; no model calls)
         run: node tools/test-runtimes.mjs
+      - name: Tunnel test (private unless --public, against a stand-in for tailscale)
+        run: node tools/test-tunnel.mjs
 
   app-build:
     name: Watch and iPhone apps build (Simulator, unsigned)

@@ -235,17 +235,20 @@ hasn't finished its first launch.
 **Symptom:** the character sleeps, the top says HUB OFFLINE, and the line under it says "Can't reach your Mac". Talking
 gives "Can't reach your Mac".
 
-**Cause:** the watch can't get an answer from the hub's public URL. One of these is down:
+**Cause:** the watch can't get an answer from the hub's Tailscale address. One of these is down:
 
 - the hub (not started, stopped, or the Mac is asleep: on battery a sleeping Mac is offline);
-- Chums' `tailscaled` or Funnel (not running after a restart of the Mac, signed out, or Funnel turned off);
-- public DNS for the Funnel name (a new name: [see below](#funnels-name-doesnt-resolve-yet));
-- the watch's own network (no iPhone nearby, no Wi-Fi or cellular).
+- Chums' `tailscaled` (not running after a restart of the Mac, or signed out);
+- the iPhone's Tailscale app (disconnected, or signed in to another account): the watch goes through it;
+- the watch's way to the iPhone (the iPhone out of reach, or its Bluetooth off);
+- with `bin/chums-tunnel --public`: Funnel turned off, public DNS for a new name
+  ([see below](#funnels-name-doesnt-resolve-yet)), or the watch's own network.
 
 **Fix:** run `bin/chums-doctor`; sections 4 and 5 say which link fails. Then:
 
 - hub: `bin/chums-hub`, or `bin/chums-setup --launchd` to run it at login (it keeps the Mac awake while on power);
-- tunnel: `bin/chums-tunnel` (it starts `tailscaled`, and turns Funnel on again);
+- tunnel: `bin/chums-tunnel` (it starts `tailscaled` and serves the hub again; add `--public` if you use Funnel);
+- iPhone: open the Tailscale app and connect;
 - the watch retries on its own; a touch or raising the wrist retries at once.
 
 ### The watch shows "Hub refused the token"
@@ -261,7 +264,7 @@ the last build matches ("the watch app (built …) has the hub's current token a
 
 ### Funnel's name doesn't resolve yet
 
-**Symptom:** right after `bin/chums-tunnel`, `bin/chums-doctor` fails "does not resolve in public DNS yet",
+**Symptom:** right after `bin/chums-tunnel --public`, `bin/chums-doctor` fails "does not resolve in public DNS yet",
 `curl https://chums-hub.<tailnet>.ts.net/v1/ping` says "Could not resolve host", and the watch can't reach the Mac.
 
 **Cause:** Tailscale publishes the DNS record for a new Funnel name some time after Funnel is turned on: up to 10
@@ -276,9 +279,9 @@ On the iPhone, turn airplane mode on and off.
 
 **Symptom:** `bin/chums-tunnel` prints a `login.tailscale.com` link and doesn't finish.
 
-**Cause:** the first link (`…/a/…`) signs Chums' `tailscaled` in to your tailnet. The second (`…/f/funnel?…`) appears
-when the tailnet doesn't allow Funnel yet: Funnel needs HTTPS certificates on and the `funnel` node attribute in the
-tailnet's access policy.
+**Cause:** the first link (`…/a/…`) signs Chums' `tailscaled` in to your tailnet. The second appears when
+the tailnet doesn't allow HTTPS certificates yet or, with `--public`, Funnel, which also needs the `funnel` node
+attribute in the tailnet's access policy.
 
 **Fix:** open the link, sign in or approve, and the script continues. If a policy change isn't allowed from that link
 (an organization's tailnet), an admin turns on HTTPS Certificates (DNS page) and adds the `funnel` node attribute

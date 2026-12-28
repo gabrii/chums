@@ -92,7 +92,7 @@ targets:
         # workout-processing keeps Chums running; Apple requires audio too for a workout app that taps your wrist
         WKBackgroundModes: [workout-processing, audio]
         NSLocalNetworkUsageDescription: Talks to the hub running on your Mac.
-        # plain HTTP only for the Simulator's 127.0.0.1; a real watch uses the Funnel HTTPS address
+        # plain HTTP only for the Simulator's 127.0.0.1; a real watch uses Tailscale's HTTPS address
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:

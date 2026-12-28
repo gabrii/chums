@@ -4,9 +4,9 @@ Run it as bin/chums-doctor. It is read-only: it starts, stops, changes and insta
 devices passes through a temporary file). What it does:
   - runs version and sign-in checks (`claude auth status`, `codex login status`, `xcodebuild -version`, ...);
   - reads ~/.chums/config.json and ~/.chums/agents.json;
-  - asks the hub for /v1/ping and /v1/state on 127.0.0.1, and the Funnel URL for /v1/ping over HTTPS;
+  - asks the hub for /v1/ping and /v1/state on 127.0.0.1, and its Tailscale address for /v1/ping over HTTPS;
   - asks Chums' own tailscaled for its status, and Xcode (`xcrun devicectl list devices`) which devices it knows.
-The tokens in ~/.chums/config.json go only to your own hub and your own Funnel URL, and are never printed.
+The tokens in ~/.chums/config.json go only to your own hub and your own Tailscale address, and are never printed.
 Exit code: 0 when nothing failed, 1 otherwise. NO_COLOR=1 turns colours off.
 """
 import ipaddress, json, os, platform, re, shutil, socket, subprocess, sys, tempfile, time
@@ -396,9 +396,10 @@ if plists:
                          'open Chums (~/Applications) and click Allow All, once, at the Mac  (bin/chums-permissions opens it)')
         else: ok('Chums has Screen Recording and Accessibility (its window shows the rest)')
 
-# ---------- 5. Tailscale Funnel ----------
-section('5. Tailscale Funnel (the watch\'s way to the hub)')
+# ---------- 5. Tailscale ----------
+section('5. Tailscale (the watch\'s and the iPhone\'s way to the hub)')
 host = None
+public = None                                                       # True: Funnel, on the internet; False: Serve, private
 if not (ts and tsd):
     note('skipped: Tailscale is not installed')
 else:
@@ -422,28 +423,55 @@ else:
             host = None
         caps = set((selfn.get('CapMap') or {}).keys()) | set(selfn.get('Capabilities') or [])
         if host:
-            if 'https' in caps and 'funnel' in caps: ok('the tailnet allows HTTPS certificates and Funnel for this machine')
-            else: fail('the tailnet does not allow ' + ' and '.join(x for x, c in (('HTTPS certificates', 'https'), ('Funnel', 'funnel')) if c not in caps),
-                       ['bin/chums-tunnel prints a link that turns both on; open it and approve',
-                        'or in the Tailscale admin console: DNS › HTTPS Certificates, and Access controls › the funnel node attribute'])
-            rc, out, _ = run([ts, f'--socket={TS_SOCK}', 'funnel', 'status', '--json'], timeout=10)
+            rc, out, _ = run([ts, f'--socket={TS_SOCK}', 'serve', 'status', '--json'], timeout=10)
             try: fs_ = json.loads(out) if out else {}
             except ValueError: fs_ = {}
+            public = any((fs_.get('AllowFunnel') or {}).values())
+            need = [('HTTPS certificates', 'https')] + ([('Funnel', 'funnel')] if public else [])
+            lacks = [x for x, c in need if c not in caps]
+            if not lacks: ok(f'the tailnet allows {" and ".join(x for x, _ in need)} for this machine')
+            else: fail(f'the tailnet does not allow {" and ".join(lacks)}',
+                       ['bin/chums-tunnel prints a link that turns it on; open it and approve',
+                        'or in the Tailscale admin console: DNS › HTTPS Certificates (and, for --public, Access controls › the funnel node attribute)'])
             want = f'http://127.0.0.1:{(cfg or {}).get("publicPort", 7718)}'
             proxy = (((fs_.get('Web') or {}).get(f'{host}:443') or {}).get('Handlers') or {}).get('/', {}).get('Proxy')
-            if (fs_.get('AllowFunnel') or {}).get(f'{host}:443') and proxy == want:
-                ok(f'Funnel is on: https://{host} goes to {want}')
-            elif proxy and proxy != want:
-                fail(f'Funnel forwards https://{host} to {proxy}, not to the hub\'s watch side ({want})', 'bin/chums-tunnel')
+            if proxy and proxy != want:
+                fail(f'Tailscale forwards https://{host} to {proxy}, not to the hub\'s watch side ({want})', 'bin/chums-tunnel')
+            elif not proxy:
+                fail('Tailscale does not serve the hub on this machine', 'bin/chums-tunnel')
+            elif public:
+                warn(f'the hub is on the internet: Funnel sends https://{host} to {want}',
+                     'bin/chums-tunnel makes it private: only devices on your tailnet reach it, the watch through your iPhone')
             else:
-                fail('Funnel is off for this machine', 'bin/chums-tunnel')
+                ok(f'private: https://{host} goes to {want}, for devices on your tailnet only')
+            if proxy and not public:
+                phones = [p for p in (tstat.get('Peer') or {}).values() if p.get('OS') == 'iOS']
+                if any(p.get('Online') for p in phones): ok('an iPhone or iPad is connected to your tailnet')
+                else: fail('your iPhone is not connected to your tailnet' if phones else 'no iPhone is on your tailnet',
+                           'on the iPhone: install Tailscale from the App Store, sign in to the same account as this Mac\'s, and connect')
             if cfg and cfg.get('publicURL') and cfg['publicURL'].rstrip('/') != f'https://{host}':
                 fail(f'config.json has publicURL {cfg["publicURL"]}, but this machine is https://{host}',
                      ['bin/chums-tunnel (it stores the right URL)', 'then bin/chums-install (the URL is built into the watch app)'])
 
-# the public address, as the watch sees it: public DNS, then HTTPS through Funnel
+def on_tailnet(ip):
+    try: return ipaddress.ip_address(ip) in ipaddress.ip_network('100.64.0.0/10') or ip.startswith('fd7a:115c:a1e0')
+    except ValueError: return False
+
+# the address, as the devices see it. Private: over the tailnet. Public: public DNS, then HTTPS through Funnel
 url = (cfg or {}).get('publicURL') or (f'https://{host}' if host else None)
-if url and cfg and cfg.get('watchToken'):
+if url and cfg and public is False:
+    # A private address doesn't answer from here unless this Mac is itself on the tailnet (the Tailscale app): Chums'
+    # tailscaled serves the hub without giving the Mac a way in. No token is sent: a 401 is the hub answering.
+    rc, out, _ = run(['curl', '-sS', '--max-time', '8', '-o', '/dev/null', '-w', '%{http_code} %{remote_ip}', f'{url.rstrip("/")}/v1/ping'], timeout=12)
+    code, _, remote = out.strip().partition(' ')
+    if rc == 0 and code == '401' and on_tailnet(remote): ok(f'{url}/v1/ping answers over your tailnet')
+    elif rc == 0 and on_tailnet(remote): fail(f'the hub behind {url} does not answer (HTTP {code})', start_fix)
+    elif rc == 0 and code == '401': warn(f'{url}/v1/ping still answers from the internet ({remote})',
+                                         'Funnel can take a few minutes to go away: run bin/chums-doctor again')
+    else: note(f'this Mac can\'t check the private address itself. On the iPhone, open {url}/v1/ping in Safari: {{"error":"unauthorized"}} means it works')
+elif url and cfg and public is None:
+    note('skipped the check of the address: Tailscale isn\'t running')
+elif url and cfg and cfg.get('watchToken'):
     name = re.sub(r'^https?://', '', url).split('/')[0].split(':')[0]
     ips = []
     if shutil.which('dig'):
@@ -466,11 +494,8 @@ if url and cfg and cfg.get('watchToken'):
     parts = out.split()
     code = parts[0] if parts else None
     remote = parts[1] if len(parts) > 1 else ''
-    tailnet = False
-    try: tailnet = ipaddress.ip_address(remote) in ipaddress.ip_network('100.64.0.0/10') or remote.startswith('fd7a:115c:a1e0')
-    except ValueError: pass
     if rc == 0 and code == '200':
-        if tailnet:
+        if on_tailnet(remote):
             warn(f'{url}/v1/ping answers, but over your tailnet ({remote}), not through the internet',
                  'check from a phone on cellular: open the URL + /v1/ping; {"error":"unauthorized"} means Funnel works')
         else:

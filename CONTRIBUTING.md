@@ -25,7 +25,7 @@ bin/chums-sim          # the watch app in the watchOS Simulator, no signing
 bin/chums-doctor       # read-only check of the whole chain
 ```
 
-[docs/setup.md](docs/setup.md) covers a real watch, Tailscale Funnel and the background agents.
+[docs/setup.md](docs/setup.md) covers a real watch, Tailscale and the background agents.
 
 ## Where things are
 
@@ -48,12 +48,13 @@ bin/chums-doctor       # read-only check of the whole chain
 ## Tests
 
 ```bash
-npm test                                         # all four below, with no model calls
+npm test                                         # all five below, with no model calls
 node tools/test-channel.mjs                      # hub + channel, no Claude Code needed
 node tools/test-hub.mjs                          # hub routing, approvals, artifacts, agents, souls
 CHUMS_TEST_NO_MODEL=1 node tools/test-hub.mjs    # the same without the soul-editor checks (they call a model)
 node tools/test-artifacts.mjs                    # every kind of file shown as a picture, and the iPhone's routes to them
 node tools/test-runtimes.mjs                     # the Codex, Copilot and ACP drivers against stand-ins
+node tools/test-tunnel.mjs                       # bin/chums-tunnel is private unless told otherwise, against a stand-in
 ```
 
 Every command in `bin/` prints what it does and its options with `--help`.

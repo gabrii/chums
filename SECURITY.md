@@ -14,13 +14,14 @@ The report reaches the maintainers only.
 | Part | Listens on | Who can reach it |
 | --- | --- | --- |
 | Hub, local side (`hub/hub.mjs`) | `127.0.0.1:7717` (`port` in `~/.chums/config.json`) | Processes on this Mac: the channel and hooks of each Claude Code session, the Simulators |
-| Hub, watch side | `127.0.0.1:7718` (`publicPort`) | Only `/v1/…` paths. Reached from the internet through Tailscale Funnel |
-| Tailscale Funnel (`bin/chums-tunnel`) | `https://<machine>.<tailnet>.ts.net` | Anyone on the internet. Funnel forwards HTTPS requests to `127.0.0.1:7718` |
+| Hub, watch side | `127.0.0.1:7718` (`publicPort`) | Only `/v1/…` paths. Reached through Tailscale |
+| Tailscale Serve (`bin/chums-tunnel`) | `https://<machine>.<tailnet>.ts.net` | Devices signed in to your tailnet. It forwards HTTPS requests to `127.0.0.1:7718` |
+| Tailscale Funnel (`bin/chums-tunnel --public`) | The same address | Anyone on the internet, instead |
 | Speech to text (`whisperkit-cli serve`) | `localhost:50061` | Processes on this Mac |
 | The agents' voices (`tools/kokoro-server.py`) | `127.0.0.1:50062` | Processes on this Mac |
 | Codex agents (`codex app-server`) | Unix sockets in `/tmp/chums-<uid>/`, a folder only your user can open (`0700`, its owner checked) | Your user |
 
-The hub never listens on a non-loopback address. The only way in from outside the Mac is the Funnel URL.
+The hub never listens on a non-loopback address. The only way in from outside the Mac is the Tailscale address.
 
 ## Tokens
 
@@ -33,13 +34,14 @@ The hub creates two random tokens (18 bytes each, base64url) on its first start 
 Every request carries one of them as `Authorization: Bearer <token>`. Tokens are compared in constant time. On the
 public listener a wrong token waits one second before the `401`.
 
-`tools/gen-config.sh` writes the watch token and the Funnel URL into `app/ChumsWatch/HubConfig.swift`, which is
+`tools/gen-config.sh` writes the watch token and the Tailscale address into `app/ChumsWatch/HubConfig.swift`, which is
 compiled into the watch app, the iPhone app and the iPhone's widgets. That file is git-ignored. Do not commit it, and
 do not share a built `.app` or `.ipa`: the token can be read out of the binary.
 
 ## What the watch token allows
 
-With the watch token, a client on the internet can do what the watch and the iPhone app do:
+With the watch token, a client that reaches the hub (one on your tailnet; with `--public`, anyone on the internet) can do
+what the watch and the iPhone app do:
 
 - read the current state: session names, their status, the conversation, tool call summaries (file names, commands),
   pending approval requests and the command they would run;
@@ -81,11 +83,15 @@ If the watch token may have leaked (a lost watch, a shared build, a log or scree
 5. Restart the Claude Code sessions so the channel and hooks read the new `token`: `bin/chums-agents install` for the
    background agents, and any `bin/chums-claude` session in a terminal. Codex agents restart with the hub.
 
-To take the watch API off the internet at once: `tailscale --socket ~/.chums/tailscale/tailscaled.sock funnel reset`.
+To cut off every device at once: `tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`. To take the watch
+API off the internet but keep it for your own devices: `bin/chums-tunnel`.
 
 ## Things to know
 
-- Funnel hostnames are public. Tailscale issues a TLS certificate for the name, so it appears in certificate
+- tailscaled remembers what it served last and serves it again when it starts, Funnel too. `bin/chums-tunnel` without
+  `--public` turns Funnel off, checks that it is off, and serves nothing if it isn't. `bin/chums-doctor` warns when the
+  hub is on the internet.
+- The hub's hostname is public, private or not. Tailscale issues a TLS certificate for the name, so it appears in certificate
   transparency logs. Assume people can find the URL; the token is what protects it.
 - `bin/chums-claude` starts Claude Code with `--dangerously-load-development-channels server:chums` (channels are a
   research preview), allows `chums_reply` without asking (`--allowedTools`), and adds permission rules for that

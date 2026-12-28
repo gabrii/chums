@@ -42,7 +42,7 @@ Each agent runs on Claude Code or Codex, picked per agent from the watch or the 
 **What you need:** an Apple Watch on watchOS 26 and the iPhone it is paired with (iOS 26), a Mac with Apple silicon
 and Xcode 26, an Apple ID (a free one works), a free Tailscale account, and Claude Code or Codex. You build the apps
 from source and run the hub on your Mac. The first setup takes 20–30 minutes, plus up to half an hour of waiting for
-Xcode to prepare the watch and for a new Funnel address to reach public DNS. [Requirements](#requirements) ·
+Xcode to prepare the watch. [Requirements](#requirements) ·
 [Quickstart](#quickstart) · [Set it up with your agent](#set-it-up-with-your-agent)
 
 ## Set it up with your agent
@@ -140,7 +140,7 @@ The full map from hook events to states, including the ones the watch doesn't sh
 
 ```mermaid
 flowchart LR
-  W["Apple Watch<br/>Chums app"] -- "HTTPS + watch token" --> F["Tailscale Funnel"]
+  W["Apple Watch<br/>Chums app"] -- "HTTPS + watch token" --> F["Tailscale"]
   F --> H["Hub on your Mac<br/>(Node.js)"]
   H <--> S["WhisperKit<br/>speech to text"]
   H <-- "localhost" --> C["Channel + hooks"]
@@ -156,8 +156,9 @@ flowchart LR
   Claude Code agent's session with both, in the background; `bin/chums-claude` starts one in a terminal.
 - **Codex agents** are run by the hub itself through Codex's app-server protocol (`hub/runtimes.mjs`). `bin/chums-codex`
   opens a Codex terminal on the same conversation, so you can follow and type into it on the Mac.
-- watchOS apps can't reliably reach an address on your home network, so the hub's watch API is published with
-  Tailscale Funnel and protected by a token. See [SECURITY.md](SECURITY.md) for what that exposes.
+- watchOS apps can't reliably reach an address on your home network, so the hub's watch API is served over Tailscale,
+  to your own devices only, and protected by a token. The watch goes through the iPhone. `bin/chums-tunnel --public`
+  puts it on the internet instead, so the watch works alone. See [SECURITY.md](SECURITY.md) for what that exposes.
 
 Details: [docs/architecture.md](docs/architecture.md).
 
@@ -183,7 +184,7 @@ Keyring mode keeps Chums on screen when nobody is wearing the watch, and your ag
 - Node.js 20.11 or later
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) and/or [Codex CLI](https://github.com/openai/codex), signed in
 - [WhisperKit CLI](https://github.com/argmaxinc/WhisperKit) for speech to text, and [ffmpeg](https://ffmpeg.org) to convert the clips
-- [Tailscale](https://tailscale.com) (free account) for Funnel
+- [Tailscale](https://tailscale.com) (free account), on the Mac and the iPhone
 - An Apple ID in Xcode. A free Personal Team works; its installs expire after 7 days
 - Optional: [uv](https://docs.astral.sh/uv/), to install the agents' voices (Kokoro, about 1.5 GB). Without them the
   watch reads replies in its own voice
@@ -200,7 +201,7 @@ ID. The first setup takes about 20–30 minutes and needs Xcode and an Apple ID 
 git clone https://github.com/lcoutodemos/chums.git && cd chums
 bin/chums-setup          # checks the requirements; installs npm packages, the Whisper model and the agents' voices
 bin/chums-hub            # start the hub, in its own terminal (first start writes ~/.chums/config.json and the agents)
-bin/chums-tunnel         # publish the watch API with Tailscale Funnel (sign in the first time)
+bin/chums-tunnel         # serve the watch API to your own devices with Tailscale (sign in the first time)
 bin/chums-install        # build and install the watch and iPhone apps (the first time: setup.md steps 6–8, Xcode and devices)
 bin/chums-agents install # run each character's agent (Claude Code) in the background
 bin/chums-setup --launchd  # the hub in the background, as Chums (stop the terminal's hub first: Ctrl-C)
@@ -226,7 +227,7 @@ you, point it at [AGENTS.md](AGENTS.md): it lists what the agent can do and what
 - [Characters](docs/characters.md): how each one is made, gestures, adding a character
 - [Codex and other agents](docs/other-agents.md): running agents on Codex, and experimental Copilot and ACP support
 - [States](design/STATES.md): every Claude Code hook event and Codex app-server event, and what the watch shows for it
-- [Security](SECURITY.md): tokens and what Tailscale Funnel exposes
+- [Security](SECURITY.md): tokens and what Tailscale exposes
 - [AGENTS.md](AGENTS.md): for a coding agent (Claude Code, Codex) that sets Chums up with you: what it does, what
   only you do, and what it says at each hand-over
 

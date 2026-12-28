@@ -4,8 +4,8 @@ Instructions for a coding agent (Claude Code, Codex or another) working in this 
 asked it to "set up Chums", sometimes to change the code.
 
 Chums is an Apple Watch app, an iPhone app and a hub on the Mac for talking to coding agents by voice. The user builds
-the apps from source in Xcode, signs them with their own Apple ID, and puts the hub on the internet with Tailscale
-Funnel. Some steps need the user's hands, accounts and devices; you do the rest and check each step.
+the apps from source in Xcode, signs them with their own Apple ID, and serves the hub to their devices with
+Tailscale. Some steps need the user's hands, accounts and devices; you do the rest and check each step.
 
 - The steps, in order, with "How to know it worked" for each: [docs/setup.md](docs/setup.md). Follow it; this file only
   says who does what.
@@ -24,8 +24,8 @@ Funnel. Some steps need the user's hands, accounts and devices; you do the rest 
   git-ignored).
 - Don't paste the output of `claude auth status`: it contains the account's email. Report only whether it is signed in.
 - Ask before anything outside this checkout that is hard to undo, puts something on the internet or changes what runs
-  at login: `bin/chums-setup --launchd`, `bin/chums-agents install`, `bin/chums-tunnel` (it publishes the hub's watch
-  API with Tailscale Funnel), `launchctl bootout`, `tailscale … funnel reset`, deleting `~/.chums`,
+  at login: `bin/chums-setup --launchd`, `bin/chums-agents install`, `bin/chums-tunnel` (it serves the hub's watch
+  API to the user's tailnet; with `--public`, to the internet: only when they ask for that), `launchctl bootout`, `tailscale … serve reset`, deleting `~/.chums`,
   removing an app from the watch, changing `team` or `bundleId` after the app is installed, and any `sudo`.
 - `bin/chums-hub` runs until stopped. Prefer `bin/chums-setup --launchd` (ask first): a hub you start in your own
   shell stops when your shell does, and the permissions on the Mac and Codex's screenshots need the hub to run as
@@ -45,7 +45,7 @@ Funnel. Some steps need the user's hands, accounts and devices; you do the rest 
 | 2. Pick your agent | Ask which agent they use: Claude Code, Codex or both | Sign in: `claude` then `/login`, and/or `codex login` (both open a browser). Check with `codex login status`, or `claude auth status` without showing its output |
 | 3. Get the code and check the Mac | `bin/chums-setup`: npm packages, the Whisper model (about 150 MB), and the agents' voices when uv is installed (about 1.5 GB). Run it until it prints `Ready`. If only the Xcode lines are `MISSING`, go on to step 4 and come back after step 6 | |
 | 4. Start the hub | `bin/chums-setup --launchd` once they agree, else `bin/chums-hub` in the background. Ask what the agents should call them and set `ownerName` (below) before step 10 | |
-| 5. Tailscale Funnel | Run `bin/chums-tunnel` in the background and read its output. When it prints a `login.tailscale.com` link and waits, stop and give the user the link | Create a Tailscale account, open the sign-in link, and approve the Funnel link if a second one appears |
+| 5. Tailscale | Run `bin/chums-tunnel` in the background and read its output. When it prints a `login.tailscale.com` link and waits, stop and give the user the link | Create a Tailscale account, open the sign-in link, and approve the second link if one appears. On the iPhone, install the Tailscale app, sign in to the same account and connect |
 | 6. Apple ID in Xcode | Check with `bin/chums-doctor` (the `signing team` line) | Xcode › Settings › Apple Accounts › + › Apple ID |
 | 7. Connect the devices | Watch progress with `bin/chums-doctor` (section 7) | Plug the iPhone in by USB, tap Trust on the iPhone and the watch, keep the watch unlocked, open Window › Devices and Simulators and wait for "Preparing" to finish |
 | 8. Developer Mode | Check with `bin/chums-doctor` (section 7) | Turn it on in Settings › Privacy & Security on the iPhone and on the watch; each restarts and asks to confirm |
@@ -68,7 +68,8 @@ Use these words, with the parts in brackets filled in. Then wait for the user, a
 | Claude Code isn't signed in | "In a terminal, run `claude`, type `/login`, and sign in in the browser. Tell me when that's done." | doctor, "2.": Claude Code signed in |
 | Codex isn't signed in | "In a terminal, run `codex login` and sign in in the browser. Tell me when that's done." | doctor, "2.": Codex signed in |
 | `bin/chums-tunnel` printed a `login.tailscale.com/a/…` link | "Open [link], sign in to Tailscale (a free account works), and connect the machine. Tell me when the page says it's connected." | the script goes on; doctor, "5.": signed in |
-| It printed a `login.tailscale.com/f/funnel…` link | "Open [link] and approve Funnel for your tailnet. Tell me when that's done." | doctor, "5.": the tailnet allows HTTPS certificates and Funnel |
+| It printed a second `login.tailscale.com` link | "Open [link] and approve it for your tailnet. Tell me when that's done." | doctor, "5.": the tailnet allows HTTPS certificates |
+| The iPhone isn't on the tailnet | "On your iPhone, install Tailscale from the App Store, sign in to the same account, and connect. Tell me when it says Connected." | doctor, "5.": an iPhone or iPad is connected |
 | No Apple ID in Xcode | "In Xcode, open Settings › Apple Accounts, click +, choose Apple ID, and sign in. A free Apple ID works." | doctor, "6.": a `signing team` line |
 | Xcode doesn't know the watch | "Connect your iPhone to this Mac with a USB cable and unlock it; tap Trust if it asks. Unlock your watch, keep it near the iPhone, and tap Trust on it if it asks. In Xcode, open Window › Devices and Simulators and wait until the watch is listed and preparing has finished; the first time it can take 10 minutes or more. Keep the watch unlocked until then." | doctor, "7.": `Apple Watch [name]` |
 | Developer Mode is off | "On the iPhone: Settings › Privacy & Security › Developer Mode, turn it on, and restart when it asks; after the restart, unlock it and tap Turn On. Then on the watch: Settings › Privacy & Security › Developer Mode, turn it on, and restart it from the prompt it shows; after the restart, unlock it and confirm Turn On." | doctor, "7.": `Developer Mode on` for the watch, `Developer Mode enabled` for the iPhone |
@@ -109,6 +110,7 @@ on, Model); don't do that by editing the file. To change their folders:
   CHUMS_TEST_NO_MODEL=1 node tools/test-hub.mjs      # without CHUMS_TEST_NO_MODEL it also calls a model (claude -p)
   node tools/test-artifacts.mjs                      # every kind of file an agent can show
   node tools/test-runtimes.mjs
+  node tools/test-tunnel.mjs                         # private unless --public, against a stand-in for tailscale
   ```
 
 - The watch app builds for the Simulator with `bin/chums-sim`, with no signing. Shut the simulator down afterwards

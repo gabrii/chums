@@ -1361,7 +1361,7 @@ const handle = async (req, res) => {
 
 // The hub on this Mac only: Claude Code sessions (channel, hooks) and the Simulator.
 const server = http.createServer(handle)
-// The watch's door to the internet, for Tailscale Funnel (bin/chums-tunnel): only the watch's API (/v1/…), only on
+// The watch's door, for Tailscale (bin/chums-tunnel; on the internet with --public): only the watch's API (/v1/…), only on
 // localhost, and every wrong token costs a second.
 const publicServer = http.createServer(async (req, res) => {
   try {

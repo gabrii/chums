@@ -6,13 +6,12 @@ Chums is distributed as source code only. There is no App Store, TestFlight or h
 
 - you build the watch app in Xcode and sign it with your own Apple ID;
 - the hub runs on your own Mac;
-- Tailscale Funnel gives the hub a public HTTPS address, which is how the watch reaches it from any network.
+- Tailscale gives the hub an HTTPS address that only your own devices reach, or, if you choose, the whole internet.
 
 The first setup takes about 20–30 minutes of your time, plus waiting: Xcode can take 10 minutes or more to prepare a
-device the first time, and a new Funnel address can take up to half an hour to appear in public DNS. Step 5 starts that
-wait early.
+device the first time.
 
-`bin/chums-doctor` checks every link of the chain (tools, sign-ins, hub, Funnel, Xcode, the watch) and prints the fix
+`bin/chums-doctor` checks every link of the chain (tools, sign-ins, hub, Tailscale, Xcode, the watch) and prints the fix
 for each failure. It changes nothing, so run it whenever something is unclear. Problems and their fixes are in
 [troubleshooting.md](troubleshooting.md).
 
@@ -22,7 +21,7 @@ for each failure. It changes nothing, so run it whenever something is unclear. P
 | [2](#2-pick-your-agent) | Pick your agent: Claude Code, Codex, or both | |
 | [3](#3-get-the-code-and-check-the-mac) | Get the code and check the Mac | Terminal |
 | [4](#4-start-the-hub) | Start the hub | Terminal |
-| [5](#5-put-the-hub-on-the-internet-tailscale-funnel) | Put the hub on the internet (Tailscale Funnel) | Terminal, browser |
+| [5](#5-connect-the-devices-to-the-hub-tailscale) | Connect the devices to the hub (Tailscale) | Terminal, browser, iPhone |
 | [6](#6-sign-in-to-xcode-with-your-apple-id) | Sign in to Xcode with your Apple ID | Xcode |
 | [7](#7-connect-the-iphone-and-the-watch-to-xcode) | Connect the iPhone and the watch to Xcode | iPhone, watch, Xcode |
 | [8](#8-turn-on-developer-mode) | Turn on Developer Mode on the iPhone and the watch | iPhone, watch |
@@ -51,8 +50,8 @@ Optional, after that: [the watch app's settings](#the-watch-apps-settings), [the
 | WhisperKit CLI and the Whisper base model (about 150 MB) | | Speech to text, on the Mac | `brew install whisperkit-cli`; `bin/chums-setup` downloads the model |
 | ffmpeg | | Converts each clip from the watch or the iPhone to the WAV that WhisperKit reads, and takes the still of a video shown on the watch | `brew install ffmpeg` |
 | uv (optional) | | Installs the agents' voices (Kokoro) in their own Python. Without it, the watch reads replies in its own voice | `brew install uv` |
-| Tailscale's command-line tools (`tailscale` and `tailscaled`) | 1.52 | Give the hub a public HTTPS address with Funnel | `brew install tailscale` |
-| A Tailscale account | the free Personal plan | Funnel is part of it | [login.tailscale.com/start](https://login.tailscale.com/start) |
+| Tailscale's command-line tools (`tailscale` and `tailscaled`) | 1.52 | Give the hub an HTTPS address | `brew install tailscale` |
+| A Tailscale account | the free Personal plan | The Mac and the iPhone sign in to it | [login.tailscale.com/start](https://login.tailscale.com/start) |
 | Claude Code, signed in | a current version (last checked: 2.1.280) | A Claude Code agent. Needs a Pro, Max, Team or Enterprise plan, or a Console API key | `curl -fsSL https://claude.ai/install.sh \| bash`, then run `claude` and `/login` |
 | Codex CLI, signed in | 0.160 | A Codex agent. Signs in with ChatGPT or an API key | `npm install -g @openai/codex` (or `brew install --cask codex`), then `codex login` |
 | python3, git, curl, expect | | The scripts in `bin/` and `tools/`; expect runs the background Claude Code agents | Come with macOS and Xcode |
@@ -137,16 +136,22 @@ is on power; `bin/chums-hub` in a terminal doesn't. On battery, a sleeping Mac i
 and, a few seconds later, `whisper warm in … s`. `bin/chums-doctor` shows "4. The hub" with the hub and speech to text
 `PASS` (the agents show as not running until step 10).
 
-## 5. Put the hub on the internet (Tailscale Funnel)
+## 5. Connect the devices to the hub (Tailscale)
 
-watchOS doesn't support apps reaching an address on your home network
-([TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)), so the watch
-reaches the hub through a public HTTPS address. Tailscale Funnel provides it, without opening a port on your router.
-Only the hub's watch side (`127.0.0.1:7718`, paths under `/v1/`, with the watch token) is published. Read
-[SECURITY.md](../SECURITY.md) for what that exposes.
+The hub gets an HTTPS address from Tailscale, without opening a port on your router. Only the hub's watch side
+(`127.0.0.1:7718`, paths under `/v1/`, with the watch token) is behind it. There are two ways, with the same address:
+
+| | `bin/chums-tunnel` (private, the default) | `bin/chums-tunnel --public` |
+| --- | --- | --- |
+| Uses | Tailscale Serve | Tailscale Funnel |
+| Who can reach the hub | Devices signed in to your tailnet | Anyone on the internet; the watch token protects it |
+| The iPhone | Needs the Tailscale app, connected | Needs nothing more |
+| The watch | Through that iPhone, so keep it nearby. watchOS has no Tailscale | On its own, over any network |
+
+Read [SECURITY.md](../SECURITY.md) for what the watch token allows.
 
 1. Create a Tailscale account at [login.tailscale.com/start](https://login.tailscale.com/start). The free Personal
-   plan includes Funnel.
+   plan is enough.
 2. Install the command-line tools: `brew install tailscale`. Chums runs its own `tailscaled` under your user, without
    an admin password (userspace networking), with its state in `~/.chums/tailscale`. It doesn't use or change the
    Tailscale app if you have one; it joins your tailnet as a separate machine named `chums-hub`.
@@ -158,26 +163,24 @@ Only the hub's watch side (`127.0.0.1:7718`, paths under `/v1/`, with the watch 
 
 4. The first time, it prints a sign-in link (`https://login.tailscale.com/a/…`). Open it, sign in, and connect the
    machine.
-5. If Funnel isn't on for your tailnet yet, it prints a second link (`https://login.tailscale.com/f/funnel?…`) and
-   waits. Open it and approve. That turns on HTTPS certificates for the tailnet and adds the `funnel` node attribute to
-   its access policy, the two things Funnel needs. (By hand: the admin console's DNS page › HTTPS Certificates, and
-   Access controls › the `funnel` node attribute.)
-6. It then publishes `127.0.0.1:7718` at `https://chums-hub.<your tailnet>.ts.net` and stores that URL as `publicURL`
-   in `~/.chums/config.json`. The URL is built into the watch app in step 9.
+5. If HTTPS certificates (or Funnel, with `--public`) aren't on for your tailnet yet, it prints a second link and
+   waits. Open it and approve. (By hand: the admin console's DNS page › HTTPS Certificates and, for Funnel, Access
+   controls › the `funnel` node attribute.)
+6. It then serves `127.0.0.1:7718` at `https://chums-hub.<your tailnet>.ts.net` and stores that URL as `publicURL`
+   in `~/.chums/config.json`. The URL is built into the apps in step 9.
+7. On the iPhone, install [Tailscale](https://apps.apple.com/app/tailscale/id1470499037), sign in to the same account,
+   and connect. (Not needed with `--public`.)
 
-Tailscale says a new Funnel name can take up to 10 minutes to appear in public DNS; it has taken about 25. The first
-HTTPS request to the name also waits a few seconds while Tailscale gets its certificate. Go on with steps 6–8 meanwhile.
+To switch later, run the command again with or without `--public`. The apps don't need a new build.
 
-**How to know it worked:** check from outside the Mac's own network.
+**How to know it worked:** on the iPhone, open `https://chums-hub.<your tailnet>.ts.net/v1/ping` in Safari.
+`{"error":"unauthorized"}` is the hub refusing a request without the watch token, so the iPhone reaches the hub. With
+Tailscale disconnected, the same page doesn't load. The first request waits a few seconds while Tailscale gets its
+certificate. `bin/chums-doctor` shows "5. Tailscale": the hub is private, and your iPhone is connected.
 
-```bash
-dig +short chums-hub.<your tailnet>.ts.net @1.1.1.1            # prints IP addresses once public DNS has the name
-curl -s https://chums-hub.<your tailnet>.ts.net/v1/ping         # prints {"error":"unauthorized"} after about 1 s
-```
-
-`{"error":"unauthorized"}` is the hub refusing a request without the watch token, so Funnel reaches the hub. For a check
-that doesn't go through the Mac at all, open the same `/v1/ping` URL in Safari on your iPhone with Wi-Fi off. Then
-`bin/chums-doctor` shows "5. Tailscale Funnel" all `PASS`, including a request with the watch token through Funnel.
+With `--public`, a new Funnel name can take up to 10 minutes to appear in public DNS, says Tailscale; it has taken about
+25. Go on with steps 6–8 meanwhile. Then the same page loads with Tailscale and Wi-Fi off, and the doctor's section 5
+says that the hub is on the internet and that it answers from there.
 
 ## 6. Sign in to Xcode with your Apple ID
 
@@ -617,7 +620,7 @@ Each one is an environment variable, or a key in `~/.chums/config.json`, or the 
 | Variable | config.json | Default | What it sets |
 | --- | --- | --- | --- |
 | | `port` | `7717` | The hub's local port |
-| | `publicPort` | `7718` | The watch API's port (what Funnel forwards to) |
+| | `publicPort` | `7718` | The watch API's port (what Tailscale forwards to) |
 | | `publicURL` | set by `bin/chums-tunnel` | The address built into the watch app |
 | | `ownerName` | `the user` | What the agents call you, e.g. `"Sam"` |
 | | `agents` | every agent | The ids of the agents in use, e.g. `["peeps"]` for one agent. The hub runs only these and the apps show only these; with one, the watch draws no faces at the top left (a tap there still opens its menu) and the iPhone has no agents' button or panel. The others stay in `agents.json`. Restart the hub and run `bin/chums-agents install` after changing it |
@@ -676,7 +679,7 @@ the chain.
 1. Stop the hub.
 2. For each LaunchAgent in `~/Library/LaunchAgents/dev.chums.*`: `launchctl bootout gui/$UID/<label>`, then delete
    the plist.
-3. Take the watch API off the internet: `tailscale --socket ~/.chums/tailscale/tailscaled.sock funnel reset`, and
+3. Take the watch API off Tailscale: `tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`, and
    remove the `chums-hub` machine in the Tailscale admin console.
 4. Delete `~/.chums` and `~/Applications/Chums.app`, then remove Chums from System Settings › Privacy & Security
    (Full Disk Access, Screen & System Audio Recording, Accessibility, Automation).

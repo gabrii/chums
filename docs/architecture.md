@@ -16,8 +16,8 @@ flowchart LR
   subgraph Watch["Apple Watch"]
     W["Chums app<br/>(SwiftUI)"]
   end
-  subgraph Net["Internet"]
-    F["Tailscale Funnel<br/>https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net"]
+  subgraph Net["Your tailnet"]
+    F["Tailscale Serve<br/>https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net"]
   end
   subgraph Mac["Your Mac"]
     P["Hub, watch side<br/>127.0.0.1:7718 · /v1/… only"]
@@ -40,13 +40,13 @@ flowchart LR
 
 ## Network
 
-- watchOS does not support apps reaching a home-network address
-  ([TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)); it works only
-  when the iPhone happens to relay it. So the watch API goes on the internet through Tailscale Funnel
-  (`bin/chums-tunnel`). The watch reaches it over whatever network it has: the iPhone, Wi-Fi or cellular.
+- An Apple engineer [says](https://developer.apple.com/forums/thread/785846) a watch app's HTTP requests don't normally
+  reach a home-network address. So the hub gets an address from Tailscale (`bin/chums-tunnel`): private by default
+  (Serve), for devices on your tailnet, with the watch going through the iPhone; or, with `--public`, on the internet
+  (Funnel), where the watch reaches it over whatever network it has.
 - The public listener serves only `/v1/…`, on localhost, and only with the watch token. See [SECURITY.md](../SECURITY.md).
 - The watch uses plain HTTP long polling. watchOS allows WebSockets only while streaming audio.
-- The app's addresses are the public URL, then `http://127.0.0.1:7717`; it uses the first that answers. A real watch
+- The app's addresses are the Tailscale one, then `http://127.0.0.1:7717`; it uses the first that answers. A real watch
   drops the local one, so only the Simulator falls back to it.
 - `tailscaled` runs without admin rights (userspace networking), with its state in `~/.chums/tailscale`.
 

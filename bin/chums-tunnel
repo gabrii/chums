@@ -1,35 +1,78 @@
 #!/bin/zsh
-# Puts the hub's watch API (127.0.0.1:7718, nothing else) on the internet with Tailscale Funnel, so the watch reaches
-# the Mac over whatever network it has: the iPhone in your pocket, Wi-Fi or cellular, at home or away. watchOS
-# doesn't support apps talking to a home-network address (TN3135), so this is the watch's real way to the Mac.
+# Gives the hub's watch API (127.0.0.1:7718, nothing else) an HTTPS address the iPhone and the watch can reach.
+#   bin/chums-tunnel            private (Tailscale Serve): only devices signed in to your tailnet reach it, nobody on
+#                               the internet. The iPhone needs the Tailscale app, signed in to the same account and
+#                               connected. watchOS has no Tailscale: the watch reaches the hub through that iPhone,
+#                               so keep it nearby. Turns Funnel off if it was on.
+#   bin/chums-tunnel --public   on the internet (Tailscale Funnel): the watch reaches the hub over any network, without
+#                               the iPhone. Anyone can reach the address; the watch token is what protects it.
+# The address is the same both ways, so switching needs no new build of the apps.
 # tailscaled runs without admin rights (userspace networking); its state is in ~/.chums/tailscale.
-# First run: sign in at the link it prints (and allow Funnel if it asks), then run bin/chums-install.
+# First run: sign in at the link it prints (and approve HTTPS or Funnel if it asks), then run bin/chums-install.
 set -e
 source "${0:A:h:h}/tools/common.zsh"
 chums_help "$@"
+case "${1:-}" in
+  '') PUBLIC=0 ;;
+  --public) PUBLIC=1 ;;
+  *) chums_die "unknown option $1 (bin/chums-tunnel --help)" ;;
+esac
 chums_need tailscale "Install it with: brew install tailscale (the open-source CLI and tailscaled, not the App Store app)"
 chums_need tailscaled "Install it with: brew install tailscale"
 chums_need_config
 DIR=~/.chums/tailscale; SOCK=$DIR/tailscaled.sock; mkdir -p $DIR
-ts() { tailscale --socket="$SOCK" "$@" }
-if ! ts status --json >/dev/null 2>&1; then
+# not a function: zsh skips the EXIT trap below when set -e stops the script inside one
+ts=(tailscale --socket="$SOCK")
+# funnel_on: whether anything on this machine is open to the internet. An answer it can't read counts as open.
+funnel_on() {
+  $ts serve status --json | python3 -c 'import json,sys
+try: c = json.load(sys.stdin) or {}
+except ValueError: sys.exit(0)
+sys.exit(0 if any((c.get("AllowFunnel") or {}).values()) else 1)'
+}
+# tailscaled remembers Funnel, so one started here is stopped again if this ends before the hub is known to be private
+STARTED=
+unsure() {
+  if [[ -n $STARTED ]]; then kill $STARTED 2>/dev/null; print -u2 "chums: not finished, so tailscaled is stopped again: nothing is served."
+  else print -u2 "chums: not finished. If the hub was on the internet before, it may still be: bin/chums-doctor says (section 5)."; fi
+}
+(( PUBLIC )) || { trap unsure EXIT; trap 'exit 130' INT TERM HUP }
+if ! $ts status --json >/dev/null 2>&1; then
   if [[ -f ~/Library/LaunchAgents/$CHUMS_LABEL_PREFIX.tailscaled.plist ]]; then launchctl kickstart -k gui/$UID/$CHUMS_LABEL_PREFIX.tailscaled
-  else nohup tailscaled --tun=userspace-networking --statedir=$DIR --socket=$SOCK --port=0 >> $DIR/tailscaled.log 2>&1 &; fi
+  else nohup tailscaled --tun=userspace-networking --statedir=$DIR --socket=$SOCK --port=0 >> $DIR/tailscaled.log 2>&1 &; STARTED=$!; fi
   sleep 2
 fi
-if ! ts status >/dev/null 2>&1; then
+if ! $ts status >/dev/null 2>&1; then
   echo "Signing Chums' tailscaled in to your tailnet: open the link below, sign in and connect the machine (first time only)."
-  ts up --hostname=chums-hub
+  $ts up --hostname=chums-hub
 fi
 PORT=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.chums/config.json'))).get('publicPort', 7718))")
-echo "Turning on Funnel for 127.0.0.1:$PORT. If a link appears, open it and approve: it turns on HTTPS certificates and Funnel."
-ts funnel --bg $PORT
-HOST=$(ts status --json | python3 -c "import json,sys;print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))")
+if (( PUBLIC )); then
+  echo "Turning on Funnel for 127.0.0.1:$PORT. If a link appears, open it and approve: it turns on HTTPS certificates and Funnel."
+  $ts funnel --bg $PORT
+else
+  # Funnel goes first; this tailscaled serves nothing but the hub
+  $ts serve reset
+  echo "Serving 127.0.0.1:$PORT on your tailnet only. If a link appears, open it and approve: it turns on HTTPS certificates."
+  $ts serve --bg $PORT
+  if funnel_on; then
+    $ts serve reset
+    chums_die "Tailscale still had the hub open to the internet, so it now serves nothing. See: tailscale --socket $SOCK serve status"
+  fi
+  trap - EXIT INT TERM HUP
+fi
+HOST=$($ts status --json | python3 -c "import json,sys;print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))")
 python3 - "https://$HOST" <<'PY'
 import json, os, sys
 p = os.path.expanduser('~/.chums/config.json'); c = json.load(open(p)); c['publicURL'] = sys.argv[1]
 json.dump(c, open(p, 'w'), indent=2); os.chmod(p, 0o600)
 PY
-echo "The watch API is at https://$HOST (Tailscale Funnel). Run bin/chums-install to build it into the watch app."
-echo "A new Funnel name can take up to 10 minutes (it has taken about 25) to appear in public DNS."
-echo "bin/chums-doctor checks it from outside: public DNS, then a request through Funnel."
+if (( PUBLIC )); then
+  echo "The watch API is at https://$HOST, on the internet (Tailscale Funnel). Run bin/chums-install to build it into the apps."
+  echo "A new Funnel name can take up to 10 minutes (it has taken about 25) to appear in public DNS."
+  echo "bin/chums-doctor checks it from outside: public DNS, then a request through Funnel."
+else
+  echo "The watch API is at https://$HOST, on your tailnet only (Tailscale Serve). Run bin/chums-install to build it into the apps."
+  echo "On the iPhone: the Tailscale app, signed in to the same account and connected. The watch goes through that iPhone."
+  echo "bin/chums-doctor checks that it is private and that your iPhone is on the tailnet."
+fi

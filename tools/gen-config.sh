@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Writes app/ChumsWatch/HubConfig.swift from ~/.chums/config.json: the hub's public address, the watch's token and a
+# Writes app/ChumsWatch/HubConfig.swift from ~/.chums/config.json: the hub's Tailscale address, the watch's token and a
 # build stamp. bin/chums-install runs it. The generated file is git-ignored (it holds the token).
 ROOT="${0:A:h:h}"
 [[ -f ~/.chums/config.json ]] || { echo "no ~/.chums/config.json yet: start the hub once (bin/chums-hub), it writes one" >&2; exit 1 }
@@ -7,7 +7,7 @@ python3 - "$ROOT" <<'EOF'
 import json, os, subprocess, sys
 root = sys.argv[1]
 cfg = json.load(open(os.path.expanduser("~/.chums/config.json")))
-# The watch reaches the Mac only through its public https address (bin/chums-tunnel, cfg "publicURL"): watchOS doesn't
+# The watch reaches the Mac only through its Tailscale https address (bin/chums-tunnel, cfg "publicURL"): watchOS doesn't
 # support apps reaching a home-network address, and probing one on other networks would hand the token to whoever has
 # that address. 127.0.0.1 is for the Simulator (the app drops it on a real watch).
 hosts = [h for h in (cfg.get('publicURL'), f"http://127.0.0.1:{cfg['port']}") if h]

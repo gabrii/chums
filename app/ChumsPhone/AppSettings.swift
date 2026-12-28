@@ -31,7 +31,7 @@ struct AppSettings: View {
                             .frame(width: 32)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(hub.connected ? "Connected to your Mac" : "Can't reach your Mac").font(.body.weight(.semibold))
-                            Text(hub.lastError ?? (host.hasSuffix(".ts.net") ? "Through Tailscale Funnel" : "On this network"))
+                            Text(hub.lastError ?? (host.hasSuffix(".ts.net") ? "Through Tailscale" : "On this network"))
                                 .font(.footnote).foregroundStyle(Ink.quiet)
                         }
                     }
