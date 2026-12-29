@@ -32,7 +32,7 @@ Blocked interrupt you with a haptic you can't miss.
 | State | Priority | Claude Code hooks | Codex app-server | Agent Client Protocol | Watch-side |
 | --- | --- | --- | --- | --- | --- |
 | Approval | 10 | `PermissionRequest`; `Notification` `permission_prompt` | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/permissions/requestApproval` | `session/request_permission` (options `allow_once`, `allow_always`, `reject_once`, `reject_always`) | variant *plan*: `ExitPlanMode` asks you to approve a plan |
-| Needs you | 9 | `Notification` `idle_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`; `Elicitation` | `thread/status/changed` `waitingOnUserInput`; `item/tool/requestUserInput` | — | variant *question*: it asked something |
+| Needs you | 9 | `chums_reply` with status `question`, until the next order or prompt; `Notification` `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`; `Elicitation` | `thread/status/changed` `waitingOnUserInput`; `item/tool/requestUserInput` | — | variant *question*: it asked something |
 | Blocked | 8 | `StopFailure` `authentication_failed`, `oauth_org_not_allowed`, `account_on_hold`, `billing_error`, `invalid_request`, `model_not_found`, `server_error`, `max_output_tokens`, `cloud_credential_error`, `unknown` | `turn/completed` `failed` (any other error) | stop reason `refusal`, `max_tokens`, `max_turn_requests` | |
 | Listening | 7 | — | — | — | you hold the screen |
 | Waiting **(new)** | 6 | `StopFailure` `rate_limit`, `overloaded`; ends on `Notification` `quota_auto_resume_fired` | `turn/completed` `failed` with `usageLimitExceeded`, `rateLimitExceeded`, `serverOverloaded`, `sessionBudgetExceeded` | — | resumes by itself; shows when |

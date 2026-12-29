@@ -748,7 +748,7 @@ function sessionFor(name, cwd) {
 // What each Claude Code hook event means for the watch (design/STATES.md has the full map).
 // Statuses persist; reactions are one-shot (a tool failed, auto mode said no, you interrupted it).
 const LIMITS = new Set(['rate_limit', 'overloaded'])
-const ASKS = new Set(['idle_prompt', 'elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'permission_prompt'])
+const ASKS = new Set(['elicitation_dialog', 'elicitation_url_dialog', 'agent_needs_input', 'permission_prompt'])
 const reactions = []          // { id, session, kind, text, at }
 function react(who, kind, text = '') {
   reactions.push({ id: crypto.randomUUID(), session: who, kind, text, at: Date.now() })
@@ -772,7 +772,7 @@ function onHook({ name, cwd, event, tool, input, result, notification, message, 
       react(who, 'sleep', reason ?? '')
       break
     case 'UserPromptSubmit':
-      if (s) { if (s.status === 'working') react(who, 'interrupt'); s.status = 'working'; s.lastLine = null; agents.clear(); sync() }
+      if (s) { if (s.status === 'working') react(who, 'interrupt'); s.status = 'working'; s.lastLine = null; s.asked = null; agents.clear(); sync() }
       break
     case 'PreToolUse': {
       if (!tool) break
@@ -806,6 +806,9 @@ function onHook({ name, cwd, event, tool, input, result, notification, message, 
       break
     case 'Notification':
       if (ASKS.has(notification) && s && s.status !== 'limited') { s.status = 'waiting'; if (message) s.lastLine = message }
+      // Claude Code sends idle_prompt a minute after every turn ("Claude is waiting for your input"), asked something or
+      // not: it isn't a question. It does say that no turn is running, when one ended with no Stop (Esc in the terminal).
+      if (notification === 'idle_prompt' && s?.status === 'working') rest(s)
       if (notification === 'quota_auto_resume_fired' && s) { s.status = 'working'; s.lastLine = null }
       if (notification === 'agent_completed') react(who, 'done', message ?? '')
       break
@@ -826,7 +829,7 @@ function onHook({ name, cwd, event, tool, input, result, notification, message, 
       if (agents && agent) { agents.delete(agent); sync() }
       break
     case 'Stop':
-      if (s && ['working', 'compacting', 'waiting'].includes(s.status) && !approvalsFor(s)) s.status = 'idle'
+      if (s && ['working', 'compacting', 'waiting'].includes(s.status) && !approvalsFor(s)) rest(s)
       if (agents) { agents.clear(); sync() }
       tools.push({ id: crypto.randomUUID(), session: who, type: 'stop', text: `${who} stopped`, ok: true, at: Date.now() })
       // a session resumed from a typed conversation often answers in the terminal instead of with chums_reply: the
@@ -840,6 +843,8 @@ function onHook({ name, cwd, event, tool, input, result, notification, message, 
   }
   bump()
 }
+/// The turn is over: the session waits for an answer if its last reply was a question, else it's idle.
+function rest(s) { s.status = s.asked ? 'waiting' : 'idle'; if (s.asked) s.lastLine = s.asked }
 function approvalsFor(s) { for (const a of approvals.values()) if (a.sessionId === s.id) return true; return false }
 
 // ---------- routing ----------
@@ -945,6 +950,7 @@ function route(text, shownApproval = null, agentId = null, device = null, files 
   deliver(target, { type: 'order', text: soulPrefix(target) + text + attached, said: text, utteranceId: id, device: device ?? 'watch' })
   target.replyTo = device                                             // its answer is spoken on the device that asked
   target.awaitingReply = device ?? 'watch'
+  target.asked = null                                                 // whatever it asked, this is the answer
   if (agentNamed(target.name)) focusOn(target.name)
   kokoro.keepWarm(agentNamed(target.name)?.voice)
   target.status = 'working'
@@ -975,6 +981,7 @@ function replyFrom(s, text, status) {
   if (status !== 'working') kokoro.stopWarm()                         // its voice is rendered next: nothing in its way
   if (status !== 'working') s.awaitingReply = null
   s.lastLine = text
+  s.asked = status === 'question' ? text : null                      // open until the next order or prompt
   s.lastSpokeAt = Date.now()
   s.status = status === 'working' ? 'working' : status === 'blocked' ? 'blocked'
     : status === 'question' ? 'waiting' : 'idle'
