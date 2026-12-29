@@ -100,7 +100,7 @@ struct AgentWidgetView: View {
             screen(a).frame(maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 0) {
                 Text(a.name).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                Text(ap.map { "Asks to use \($0.tool)" } ?? shortStatus(a))
+                Text(ap.map { $0.tool == "Soul" ? "Asks to change its soul" : "Asks to use \($0.tool)" } ?? shortStatus(a))
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(a.needs || ap != nil ? Pal.amber : Color(white: 0.55))
                 Text(ap.map { $0.summary ?? $0.description } ?? a.line ?? "")
                     .font(.system(size: 13)).foregroundStyle(Color(white: 0.8)).lineLimit(3)

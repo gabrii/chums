@@ -29,7 +29,7 @@ protocol Staged: AnyObject {
     /// The finger moved to `pt` (design points) while down; it came off.
     func dragged(_ r: Rig, at pt: CGPoint)
     func released(_ r: Rig)
-    /// Nothing in it is moving fast: it can draw at 30 frames a second.
+    /// Nothing in it is moving fast: it can draw at 20 frames a second, or 10 at rest (DrawPace).
     var calm: Bool { get }
 }
 

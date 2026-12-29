@@ -286,6 +286,9 @@ second copy of the app. To pin it, add the one you have to `~/.chums/config.json
 "bundleId": "dev.chums.abcde12345"
 ```
 
+To have the slow part done before you pick up the devices: `bin/chums-install --build` builds and signs with no device
+needed, and `bin/chums-install --built` then only copies the apps.
+
 With a free Personal Team, the install stops working after 7 days; `bin/chums-install` prints the date. Run it again
 before then.
 
@@ -371,9 +374,10 @@ change the order.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Voice: read replies aloud | on | Off: replies are text and a tap on the wrist |
+| Voice: read replies aloud | on | Off: replies are text and a tap on the wrist. With headphones connected to the iPhone over Bluetooth, replies play there instead of on the watch (needs the iPhone app; don't swipe it closed) |
+| Talking speed | 1x | How fast every agent talks, on the watch and the iPhone (0.8x to 2x): a tap sets it and plays a sample. It's `speed` in [`tts`](#settings). Not shown when the Mac doesn't voice replies |
 | Watch voice | | The watch's own voice, for replies the Mac doesn't voice ([the agents' voices](#the-agents-voices)). A tap plays a sample |
-| Stay on while held | on | While you hold the watch facing you, the screen stays on, up to 10 minutes without a touch. Put down, it sleeps after 20 seconds |
+| Stay on while held | on | While you hold the watch facing you, the screen stays on, up to 5 minutes without a touch. Put down, it sleeps after 20 seconds |
 | Keyring: stay on | off | [Keyring mode](#keyring-mode) |
 | Demo: play every state | off | The character plays every state in turn |
 
@@ -415,6 +419,8 @@ the widgets and the watch, not as an iPhone notification. Open Chums on the iPho
   - **Soul**: its name, what it does, what it hands off to which agent, how it talks, and notes. Tap one to edit it,
     then Save. A typed change is saved as you wrote it, with no model call. "Undo the last change" goes back
     one.
+- An agent can ask to change its own soul: tell it how to be from now on ("one sentence is enough, no jokes"). Its card
+  shows the old words and the new ones; Allow saves them, and Undo takes them back.
 - Type a message, or talk: tap the microphone at the right of the box, talk, then ↑ to send or × to throw it away; or
   hold it while you talk and let go to send (slide left first to cancel). The first tap asks for the microphone; tap
   again to talk. A tap anywhere else puts the keyboard away.
@@ -434,8 +440,8 @@ the widgets and the watch, not as an iPhone notification. Open Chums on the iPho
 - When the agent asks for permission, a card shows the request with Allow and Deny. Saying "yes" or "no" answers it
   too.
 - The dots at the top right open the app's settings: the connection to your Mac (the address, how fast it answers,
-  and Check the connection), reading replies aloud, and haptics. After you've changed the agents' order, a button
-  there puts it back.
+  and Check the connection), reading replies aloud, how fast the agents talk, and haptics. After you've changed the
+  agents' order, a button there puts it back.
 
 A reply is spoken on the device you asked from: the iPhone speaks what you said on the iPhone, the watch what you said
 on the watch. Both show every line.
@@ -505,6 +511,10 @@ waits; `bin/chums-agents stop <id>` stops one you don't use.
 On the watch, an agent's page (the agents list, swipe its row left, Edit) has tiles for what it runs on, its model,
 its permissions and its voice; each opens a list. Its soul is the text under them, and at the bottom you hold the
 button to change it by voice, or undo the last change.
+
+You can also just tell an agent how it should be from now on, in the conversation. It asks to change its soul: it says
+the change, and a card waits for you to hold (allow) or × (deny), or for a spoken yes or no. Nothing is saved before
+that. A long change is too long to say: the iPhone's card shows all of it.
 
 ### What an agent may do
 
@@ -633,7 +643,7 @@ Each one is an environment variable, or a key in `~/.chums/config.json`, or the 
 | `CHUMS_CLAUDE_BIN` | | `claude` in `~/.local/bin`, `~/.npm-global/bin` or PATH | The claude CLI for the soul editor |
 | | `claudeLauncher` | `claude` | What `bin/chums-claude` runs each Claude Code session with: a command that is given claude's arguments after its own, e.g. a sandbox, `["/opt/sandbox/bin/run", "--allow", "{root}", "--"]`. `{root}` is this checkout (the channel and the hooks run from it); a leading `~/` is your home folder. Give the command's full path: LaunchAgents don't get your shell's PATH |
 | `CHUMS_NO_RC` | `remoteControl` | on | `"remoteControl": false` starts every Claude Code session without Remote Control (for an API key); `CHUMS_NO_RC=1` does it for the sessions started from that shell |
-| | `tts` | `{ "engine": "kokoro" }` when installed | The voice replies are read in: `kokoro` (each agent's own), `say` (a macOS voice), `openai`, or `watch` |
+| | `tts` | `{ "engine": "kokoro" }` when installed | The voice replies are read in: `kokoro` (each agent's own), `say` (a macOS voice), `openai`, or `watch`. `"speed": 1.2` in it plays every reply 1.2 times as fast at the same pitch (0.5 to 2; not the watch's own voice; needs ffmpeg), and works without an `engine`; Talking speed in the apps' settings sets it, with no restart |
 | `DEVELOPER_DIR` | | `/Applications/Xcode.app/Contents/Developer` | The Xcode the scripts use |
 
 Restart the hub after changing `config.json`. Run `bin/chums-install` again after changing `publicURL`, the tokens,

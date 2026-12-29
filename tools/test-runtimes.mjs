@@ -83,7 +83,7 @@ ok(chumsAsk?.optionId === 'ok' && !(await state()).approvals.length, "Chums' own
 await sleep(300)
 ok(!(await state()).spoken.some(l => /long final message/.test(l.text)), "once it spoke, its final message isn't said too")
 const tools = noted().find(n => n.mcpTools)?.mcpTools ?? []
-ok(tools.length === 2 && tools.every(t => t.annotations?.readOnlyHint === true), 'the MCP server offers chums_reply and chums_show, marked read-only')
+ok(tools.length === 3 && tools.every(t => t.annotations?.readOnlyHint === true), 'the MCP server offers chums_reply, chums_show and chums_soul, marked read-only')
 
 await say('acpy', 'refuse this')
 ok(await until('blocked', async () => (await agentOf('acpy')).status === 'blocked'), 'a refusal leaves it blocked')

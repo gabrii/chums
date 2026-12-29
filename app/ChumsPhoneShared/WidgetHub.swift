@@ -95,6 +95,8 @@ enum WidgetHub {
         return nil
     }
 
+    /// A reply's voice, for the headphones (HeadphoneVoice): soon, or the watch reads it.
+    static func speech(_ path: String) async -> Data? { await send(path, timeout: 2) }
     static func state() async -> WState? {
         guard let d = await send("/v1/state?since=0") else { return nil }
         return try? JSONDecoder().decode(WState.self, from: d)

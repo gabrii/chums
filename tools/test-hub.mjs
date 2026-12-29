@@ -43,6 +43,21 @@ await hook('SubagentStop', 'ag1')
 ok((await call(H, '/v1/state?since=0')).body.sessions.find(x => x.id === sid).subagents === 1, 'one stopped: the watch sees 1')
 await hook('Stop')
 ok((await call(H, '/v1/state?since=0')).body.sessions.find(x => x.id === sid).subagents === 0, 'the turn stopped: no subagents')
+// a poll waits for a change as long as the app asks for, 20 s when it doesn't say (apps from before)
+{
+  const revNow = async () => (await call(H, '/v1/state')).body.rev
+  const timed = async q => { const t0 = Date.now(); const r = await call(H, '/v1/state?since=' + q); return { ms: Date.now() - t0, rev: r.body.rev } }
+  let rev = await revNow()
+  const one = await timed(`${rev}&wait=1`)
+  ok(one.ms > 900 && one.ms < 2500 && one.rev === rev, `asked to wait 1 s with nothing new: answered after ${one.ms} ms`)
+  rev = await revNow()
+  const waiting = [timed(`${rev}&wait=60`), timed(`${rev}`)]
+  const early = await Promise.race([...waiting, new Promise(r => setTimeout(() => r('waiting'), 2500))])
+  ok(early === 'waiting', 'asked to wait 60 s, or not asked: still waiting after 2.5 s')
+  await hook('SubagentStart', 'ag3')
+  const both = await Promise.all(waiting); await hook('Stop')
+  ok(both.every(r => r.ms < 4000 && r.rev > rev), 'something changes: both are answered at once')
+}
 // artifacts: a page, an HTML file and an image become pictures the watch can fetch, each said as a line
 const page = await call(H, '/channel/artifact', { sessionId: sid, url: 'https://example.com', text: 'Here it is.' })
 ok(page.status === 200 && page.body.kind === 'page' && page.body.w === 780 && page.body.h > 400, `a public page renders at phone width (${page.body.w}×${page.body.h})`)
@@ -181,6 +196,68 @@ ok(set1.voice === 'Short and dry.', 'a part of a soul is set as written')
 ok((await call(H, `/v1/agents/${MAC}/soul/set`, { field: 'owns', value: 'x'.repeat(400) })).status === 400, 'a part longer than its limit is refused')
 ok((await call(H, `/v1/agents/${MAC}/soul/set`, { field: 'secret', value: 'x' })).status === 400, 'only the soul\'s parts can be set')
 ok((await call(H, `/v1/agents/${MAC}/soul/undo`, {})).body.voice !== 'Short and dry.', 'Undo takes the set back')
+
+// an agent asks to change its own soul: a card with the real change, said aloud; nothing saved until it's allowed
+{
+  const own = 'ownsoul-' + Date.now(), soul = async () => (await call(H, `/v1/agents/${DESIGN}/soul`)).body
+  await call(H, '/channel/register', { sessionId: own, name: DESIGN, cwd: '/tmp/ownsoul' })
+  const ask = changes => call(H, '/channel/soul', { sessionId: own, changes })
+  const card = async () => { for (let i = 0; i < 40; i++) { const c = (await call(H, '/v1/state')).body.approvals.find(a => a.session === DESIGN); if (c) return c; await new Promise(r => setTimeout(r, 50)) } }
+  const agentNow = async () => (await call(H, '/v1/state')).body.agents.find(a => a.id === DESIGN)
+  const before = await soul()
+  const read = (await ask({})).body
+  ok(read.result === 'read' && read.soul.includes(before.voice) && !(await agentNow()).needs, 'with no changes, an agent reads its soul and nobody is asked')
+  ok((await ask({ voice: before.voice })).body.result === 'same', 'a change to what it already says asks nobody')
+  const bad = await ask({ voice: 'x'.repeat(91) })
+  ok(bad.status === 422 && /voice.*90/.test(bad.body.error), `a part that's too long is refused with why (${bad.body.error})`)
+  ok((await ask({ secret: 'x' })).status === 422, 'only the parts of a soul')
+
+  const p1 = ask({ voice: 'Dry.\nNo small talk.' }), c1 = await card()
+  ok(c1.tool === 'Soul' && c1.preview === `How it talks\n− ${before.voice}\n+ Dry. No small talk.` && c1.description === 'How it talks', 'the card shows the old words and the new ones')
+  ok((await agentNow()).needs && (await soul()).voice === before.voice, 'it needs you, and nothing is saved yet')
+  let said; for (let i = 0; i < 40 && !said; i++) { said = (await call(H, '/v1/state')).body.spoken.find(l => l.agent === DESIGN && /I'd like to/.test(l.text)); await new Promise(r => setTimeout(r, 50)) }
+  ok(said?.text === "I'd like to talk like this: “Dry. No small talk.” Allow it?", `the agent says the change itself: ${said?.text}`)
+  ok(/^Allowed/.test((await call(H, '/v1/say', { text: 'yes', agent: DESIGN })).body.echo), 'a spoken yes allows it')
+  const r1 = (await p1).body
+  ok(r1.result === 'allowed' && /voice: Dry\. No small talk\./.test(r1.soul) && (await soul()).voice === 'Dry. No small talk.', 'then it is saved, and the agent has its new soul at once')
+  ok((await call(H, `/v1/agents/${DESIGN}/soul/undo`, {})).body.voice === before.voice, 'Undo takes it back')
+
+  const p2 = ask({ owns: 'Everything.' }), c2 = await card()
+  await call(H, '/v1/verdict', { requestId: c2.requestId, behavior: 'deny' })
+  ok((await p2).body.result === 'denied' && (await soul()).owns === before.owns, 'denied: the agent is told, and nothing changes')
+
+  const p3 = ask({ body: `${before.body}\nCheck contrast.` }), c3 = await card()
+  ok(c3.preview === 'Notes\n+ Check contrast.', 'a change to the notes shows only its new lines')
+  await call(H, '/v1/say', { text: 'make that about spacing', agent: DESIGN })
+  ok((await p3).body.result === 'said', 'you say something else than yes or no: the agent stops waiting and hears it')
+  ok((await call(H, `/channel/next?sessionId=${own}`)).body.items.some(i => /about spacing$/.test(i.text ?? '')), 'as its next order')
+  const p4 = ask({ body: `${before.body}\nCheck spacing.` })
+  await new Promise(r => setTimeout(r, 200))
+  const open = (await call(H, '/v1/state')).body.approvals.filter(a => a.session === DESIGN)
+  ok(open.length === 1 && /spacing/.test(open[0].preview), 'a newer change takes the place of the one still open')
+  await call(H, `/v1/agents/${DESIGN}/soul/set`, { field: 'voice', value: 'Loud.' })
+  await call(H, '/v1/verdict', { requestId: open[0].requestId, behavior: 'allow' })
+  ok((await p4).body.result === 'stale' && !/spacing/.test((await soul()).body), 'allowed after you changed the soul yourself: not saved over your change')
+  await call(H, `/v1/agents/${DESIGN}/soul/undo`, {})
+
+  const p5 = ask({ body: Array.from({ length: 30 }, (_, i) => `Rule number ${i} is this one.`).join('\n') }), c5 = await card()
+  ok(c5.preview.split('\n').filter(l => l.startsWith('+ ')).length === 30, 'the card has all of a long change')
+  await new Promise(r => setTimeout(r, 200))
+  ok((await call(H, '/v1/state')).body.spoken.some(l => /too long to say\. The iPhone shows all of it/.test(l.text)), 'and the agent says that it is too long to say')
+  await call(H, '/v1/verdict', { requestId: c5.requestId, behavior: 'deny' }); await p5
+  await call(H, '/channel/bye', { sessionId: own })
+}
+// how fast the agents talk, set in the apps: kept in config.json, beside everything else in it
+{
+  const file = () => JSON.parse(fs.readFileSync(path.join(home, '.chums/config.json'), 'utf8')), before = file()
+  const watchCall = (p, body) => call(P, p, body, cfg.watchToken)
+  const set = await watchCall('/v1/speed', { speed: 1.3 })
+  if (set.status === 503) console.log('skip  setting the talking speed: needs ffmpeg')
+  else ok(set.status === 200 && file().tts.speed === 1.3, 'the watch sets the talking speed')
+  ok((await watchCall('/v1/speed', { speed: 9 })).status === 400 && (await watchCall('/v1/speed', { speed: 'x' })).status === 400, 'not one out of range')
+  const { tts: _, ...rest } = file(), { tts: __, ...was } = before
+  ok(JSON.stringify(rest) === JSON.stringify(was) && (fs.statSync(path.join(home, '.chums/config.json')).mode & 0o777) === 0o600, 'the rest of config.json stays, and only you can read it')
+}
 // each agent keeps its own lines: a busy one doesn't push a quiet one's conversation out
 await call(H, '/v1/say', { text: 'a line for the quiet one', agent: DESIGN })
 for (let i = 0; i < 25; i++) await call(H, '/v1/say', { text: `busy line ${i}`, agent: MAC })
@@ -277,6 +354,29 @@ const said = await fetch(`http://127.0.0.1:${noClaude.cfg.publicPort}/v1/say`, {
 const alive = await fetch(`http://127.0.0.1:${noClaude.cfg.port}/v1/ping`, { headers: { authorization: `Bearer ${noClaude.cfg.token}` } }).then(r => r.status, () => 0)
 ok(said.kind === 'soul' && /Claude Code/.test(said.error ?? '') && alive === 200, `without Claude Code a soul change says why (${said.error}) and the hub stays up`)
 noClaude.stop()
+// config "tts" › "speed": the clip a reply is read with is that much shorter, whichever engine made it (needs a macOS
+// voice and ffmpeg; without them there's nothing to check)
+{
+  const voice = 'Samantha', has = (cmd, args) => { const r = spawnSync(cmd, args, { encoding: 'utf8' }); return r.status === 0 ? r.stdout : '' }
+  if (!has('ffmpeg', ['-version']) || !has('say', ['-v', '?']).includes(voice)) console.log('skip  the voice speed: needs ffmpeg and the Samantha voice')
+  else {
+    const seconds = async speed => {
+      const h = await startPrivateHub({ config: { tts: { engine: 'say', voice, ...(speed ? { speed } : {}) } } }), base = `http://127.0.0.1:${h.cfg.port}`
+      try {
+        await call(base, '/channel/register', { sessionId: 'v', name: 'voice', cwd: '/tmp/voice' }, h.cfg.token)
+        await call(base, '/channel/reply', { sessionId: 'v', text: 'All ten tests pass now, and the fix is on your branch. Nothing else waits on you today.', status: 'done' }, h.cfg.token)
+        let line
+        for (let i = 0; i < 50 && !line; i++) { line = (await call(base, '/v1/state', null, h.cfg.token)).body.spoken.find(l => l.audio); if (!line) await new Promise(r => setTimeout(r, 100)) }
+        const clip = path.join(h.home, 'clip.m4a')
+        fs.writeFileSync(clip, Buffer.from(await (await fetch(base + line.audio, { headers: { authorization: `Bearer ${h.cfg.token}` } })).arrayBuffer()))
+        return Number(has('afinfo', [clip]).match(/estimated duration: ([\d.]+)/)?.[1])
+      } finally { h.stop() }
+    }
+    const [plain, fast, wrong] = await Promise.all([seconds(), seconds(1.2), seconds('fast')])
+    ok(plain > 3 && Math.abs(plain / fast - 1.2) < 0.05, `tts speed 1.2: a reply of ${plain.toFixed(1)} s takes ${fast.toFixed(1)} s`)
+    ok(Math.abs(wrong - plain) < 0.1, 'a speed that is not a number: the normal speed')
+  }
+}
 // a settings file that doesn't parse stops the hub, untouched, with a message that doesn't quote it (it holds the tokens)
 for (const [file, text] of [['config.json', '{"token": "secret-token-1", "port": 1'], ['agents.json', '[{"id": "noodle", "sessionId": "keep-me"']]) {
   const h2 = fs.mkdtempSync(path.join(os.tmpdir(), 'chums-test-'))

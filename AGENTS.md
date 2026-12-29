@@ -32,6 +32,8 @@ Tailscale. Some steps need the user's hands, accounts and devices; you do the re
   Chums. Until they agree, run `bin/chums-hub` in the background.
 - On a Mac without Xcode or its Command Line Tools, the first `python3` (which every `bin/` script but the doctor
   uses) opens an install dialog. Have the user install Xcode (step 1) before you run `bin/` scripts.
+- Before you offer to install the apps, run `bin/chums-install --build`: it builds and signs them with no device needed.
+  After the user's yes, `bin/chums-install --built` only copies them, so nobody waits by the watch for a build.
 - Don't run `bin/chums-claude` inside your own session: it starts an interactive Claude Code session for the user's
   terminal.
 - If you are yourself running as a Chums agent, restarting the hub or `bin/chums-agents` cuts off the watch's
@@ -111,6 +113,7 @@ on, Model); don't do that by editing the file. To change their folders:
   node tools/test-artifacts.mjs                      # every kind of file an agent can show
   node tools/test-runtimes.mjs
   node tools/test-tunnel.mjs                         # private unless --public, against a stand-in for tailscale
+  node tools/test-pace.mjs                           # when the watch spends battery and when it rests (needs swiftc)
   ```
 
 - The watch app builds for the Simulator with `bin/chums-sim`, with no signing. Shut the simulator down afterwards

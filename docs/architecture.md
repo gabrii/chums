@@ -81,15 +81,35 @@ How a reply gets to the wrist fast:
   sentence every 2 s does. So while an agent works on an order from the watch, Kokoro renders a sentence nobody hears
   every 2 s, until the reply comes or for 45 s (about 5% of the GPU while you wait). Its threads also run at
   user-interactive priority.
+- With a speed set (`"tts": { "speed": 1.2 }`, or Talking speed in the apps' settings: `POST /v1/speed`), ffmpeg then speeds the clip up at the same pitch: about 0.07 s more.
 - It holds the line until its audio is ready (never more than 1.5 s) and puts the audio in the same answer to the
   watch's long poll that carries the line (`audioData`, base64), so the watch plays it without a second request
   through Funnel. A line without inline audio is fetched from `/v1/speech/<id>`; without either, the watch reads it
   with its own voice.
+- Replies are read one at a time: one that comes while another is being read waits for it to finish. Talking drops
+  what was still to be read; it stays in the conversation.
+- With headphones connected to the iPhone over Bluetooth, replies to what you asked on the watch play there: the watch
+  sends the iPhone app the line (WatchConnectivity, which wakes the app in the background), and the iPhone fetches the
+  voice from the hub. It pauses what's playing and lets it go on afterwards. When iOS doesn't allow that from the
+  background, podcasts pause and music gets quieter. If the iPhone doesn't start in time (2.5 s, or 5 s when it had
+  headphones as you started talking), the watch reads the line. The event log says which: `speech: … on the iPhone's
+  headphones, paused what was playing`.
 - The hub's LaunchAgent is `Interactive`, so launchd doesn't throttle it, Whisper or Kokoro as background work.
 
 The voices are Kokoro's English ones (`/v1/voices`); an agent's is `voice` in `agents.json`, chosen on the watch (its
 soul screen, Voice, where each plays a sample). Other engines are a setting: `"tts": { "engine": "say", "voice":
 "Ava (Premium)" }` for a macOS voice, `"openai"` with a key, or `"watch"` for the watch's own voice.
+
+What the watch does to save its battery (the rules are in `app/ChumsWatch/Rig/Pace.swift`):
+
+- It draws 10 frames a second while the character rests, 20 while it works calmly, 30 while something moves, and 60
+  while you play with it. Dimmed, it draws once a second.
+- It reads the motion sensor 10 times a second, and 50 while the watch moves quickly or you touch it.
+- Its long poll waits up to 60 s when nothing changes. What does change is answered at once.
+- An open question taps your wrist every 3.2 s for 30 s, then again for 30 s every 10 minutes until it's answered, while
+  Chums is on screen.
+- While you hold it facing you the screen stays on, up to 5 minutes without a touch.
+- It sends the hub's event log 30 lines at once at most, then one every 10 s.
 
 ## The channel
 
@@ -98,11 +118,12 @@ soul screen, Voice, where each plays a sample). Other engines are a setting: `"t
 
 - registers the session with the hub and long-polls for orders, which arrive in the session as channel messages;
 - relays permission requests to the hub and the verdicts back;
-- gives the session two tools: `chums_reply` (speak one short sentence on the watch) and `chums_show` (show a picture).
+- gives the session three tools: `chums_reply` (speak one short sentence on the watch), `chums_show` (show a picture) and
+  `chums_soul` (read its soul, or ask you to change it: [Souls](#souls)).
 
 `bin/chums-claude` writes `channel/mcp.json` and `channel/hooks.json` with this checkout's paths, keeps Remote Control
-on, and lets the session call `chums_reply` and read `~/.chums/uploads` without asking (it may not edit
-`~/.chums/souls`).
+on, and lets the session call `chums_reply` and `chums_soul` and read `~/.chums/uploads` without asking (it may not edit
+`~/.chums/souls`; the hub asks you about each change `chums_soul` proposes).
 
 ## Hooks and states
 
@@ -197,6 +218,13 @@ the list, hold "Hold to change" and say what should be different. A separate, to
 back one change. On the iPhone, a tap on a part of the soul on the agent's card edits it as text, saved as typed
 (`POST /v1/agents/<id>/soul/set`) with no model call. An agent gets its current soul with the next order after a
 change, and again after it compacts.
+
+An agent can propose a change to its own soul when you tell it how to be, with its `chums_soul` tool
+(`POST /channel/soul`): the parts that change, each with its whole new text. The hub shows it as an approval card (tool
+`Soul`), with the old and new words, and has the agent say the new ones, both made from the change itself and not from
+what the agent says about it. The tool waits up to 45 s for your answer; after that the card stays, and an allowed
+change comes with the next order. A newer proposal replaces an open one. If you changed the soul meanwhile, an allowed
+change isn't saved over yours. It is saved as the other changes are, so Undo takes it back.
 
 ## The watch app
 

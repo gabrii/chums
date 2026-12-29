@@ -64,7 +64,7 @@ struct ChumsScreen: View {
     @State private var toast: (artifact: Artifact, line: String)?      // just arrived: a pill above the handle
     @State private var toastHide: Task<Void, Never>?
     @Environment(\.isLuminanceReduced) private var reduced
-    @State private var calm = false
+    @State private var every: Double? = nil                   // how long a frame stays up (DrawPace)
     private var touches: TouchShow { Capture.shared.touch }   // Simulator captures: the fingertip drawn over the screen
     @State private var chatScroll: (id: String, seconds: Double)?                           // a staged character holding still: 30 frames a second will do
 
@@ -76,16 +76,16 @@ struct ChumsScreen: View {
 
     var body: some View {
         GeometryReader { geo in
-            // the character keeps going behind the conversation card, at 30 frames a second (the glass over it blurs every
-            // frame); it holds still only under the settings and a picture, which cover it. Noodle's frames and Pix's
-            // pixels change at most 24 times a second, so they draw at 30; so do the Eyes when nothing moves fast
-            TimelineView(.animation(minimumInterval: reduced ? 1 : CharacterKind(id: character)?.framed == true || calm || chatOpen || pulling ? 1.0 / 30 : nil,
+            // the character keeps going behind the conversation card, at 30 frames a second at most (the glass over it blurs
+            // every frame); it holds still only under the settings and a picture, which cover it. How often it draws
+            // follows what it's doing: 10 frames a second at rest, 60 while you play with it (DrawPace)
+            TimelineView(.animation(minimumInterval: reduced ? 1 : pulling ? DrawPace.moving : chatOpen ? max(every ?? 0, DrawPace.moving) : every,
                                     paused: showSettings || viewing != nil)) { tl in
                 Canvas { ctx, size in
                     let t0 = CFAbsoluteTimeGetCurrent()
                     model.frame(tl.date)
                     Renderer.draw(model.rig, ctx, size: size)
-                    model.perf.drew((CFAbsoluteTimeGetCurrent() - t0) * 1000, at: tl.date)
+                    model.perf.drew((CFAbsoluteTimeGetCurrent() - t0) * 1000, at: tl.date, every: every ?? 0)
                 }
             }
             .contentShape(Rectangle())
@@ -95,7 +95,7 @@ struct ChumsScreen: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { v in
-                        if calm { calm = false }
+                        if every != nil { every = nil }
                         if pulling { chatPull = max(0, -v.translation.height); return }
                         model.drag(v.location, in: geo.size)
                         // up from the handle at the bottom, before a hold turned into talking: the conversation follows the finger
@@ -183,7 +183,7 @@ struct ChumsScreen: View {
         .onChange(of: crown) { old, new in
             var d = new - old
             if d > 30 { d -= 60 } else if d < -30 { d += 60 }                // across the wrap
-            if calm { calm = false }
+            if every != nil { every = nil }
             model.crown(d)
         }
         // switching agents: its character, its thread, its state (a recording already going keeps its agent)
@@ -213,7 +213,7 @@ struct ChumsScreen: View {
         .onChange(of: keepOn.problem, initial: true) { _, v in model.controller.notice = v }
         .sheet(isPresented: $showSettings) {
             AgentsView(agents: hub.state?.agents ?? [], active: $agent,
-                       settings: AnyView(SettingsView(character: $character, mode: $mode, demo: $demo, voice: $voice, stayOn: $stayOn, keepOn: keepOn, report: { hub.event($0) })),
+                       settings: AnyView(SettingsView(hub: hub, character: $character, mode: $mode, demo: $demo, voice: $voice, stayOn: $stayOn, keepOn: keepOn, report: { hub.event($0) })),
                        soul: { a in AnyView(SoulView(agent: a, model: model, hub: hub)) })
         }
 #if targetEnvironment(simulator)
@@ -222,11 +222,11 @@ struct ChumsScreen: View {
         }
 #endif
         .task {
-            // the frame rate follows the staged character: full while something moves fast, 30 when it's still
+            // the frame rate follows the character: what it's doing, and whether you're playing with it
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(200))
-                let c = model.rig.staged?.calm ?? false
-                if c != calm { calm = c }
+                let e = model.drawEvery
+                if e != every { every = e }
             }
         }
         .task {
@@ -420,6 +420,7 @@ struct ChumsScreen: View {
 }
 
 struct SettingsView: View {
+    let hub: HubClient
     @Binding var character: String
     @Binding var mode: String
     @Binding var demo: Bool
@@ -459,13 +460,18 @@ struct SettingsView: View {
                 NavigationLink { WatchVoices(report: report) } label: {
                     HStack { Text("Watch voice"); Spacer(); Text(Speaker.voice(watchVoice)?.name ?? "").foregroundStyle(Pal.gray) }
                 }
+                if let speed = hub.state?.speed {
+                    NavigationLink { SpeedList(hub: hub, voice: hub.state?.agents?.first { $0.character == character }?.voice) } label: {
+                        HStack { Text("Talking speed"); Spacer(); Text(TalkingSpeed.label(speed)).foregroundStyle(Pal.gray) }
+                    }
+                }
             } footer: {
                 Text("With the voice off, replies are text and a tap on the wrist.")
             }
             Section {
                 Toggle("Stay on while held", isOn: $stayOn)
             } footer: {
-                Text("While you hold the watch facing you, the screen stays on, up to 10 minutes without a touch. Put down, hanging from your keys or in a pocket, it sleeps after 20 seconds.")
+                Text("While you hold the watch facing you, the screen stays on, up to 5 minutes without a touch. Put down, hanging from your keys or in a pocket, it sleeps after 20 seconds.")
             }
             Section {
                 Toggle("Keyring: stay on", isOn: Binding(get: { keepOn.enabled }, set: { keepOn.enabled = $0 }))
@@ -482,6 +488,37 @@ struct SettingsView: View {
         Button(action: action) {
             HStack { Text(title); Spacer(); if selected { Image(systemName: "checkmark").foregroundStyle(Pal.clay) } }
         }
+    }
+}
+
+/// How fast the agents talk (the Mac's voices): a tap sets it for all of them and plays a sample.
+struct SpeedList: View {
+    let hub: HubClient
+    let voice: String?
+    @State private var speed = TalkingSpeed()
+
+    var body: some View {
+        let now = hub.state?.speed ?? 1
+        ScrollViewReader { list in
+            List {
+                Section {
+                    ForEach(TalkingSpeed.choices(with: now), id: \.self) { s in
+                        Button { speed.pick(s, hub: hub, voice: voice) } label: {
+                            HStack {
+                                Text(TalkingSpeed.label(s)); Spacer()
+                                if speed.saving == s { ProgressView().frame(width: 16, height: 16) }
+                                else if now == s { Image(systemName: "checkmark").foregroundStyle(Pal.clay) }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text(speed.error ?? "For every agent, on the watch and the iPhone. 1x is the voice as it is.")
+                        .foregroundStyle(speed.error == nil ? Pal.gray : Pal.amber)
+                }
+            }
+            .onAppear { list.scrollTo(now, anchor: .center) }             // it opens at the one that's set
+        }
+        .navigationTitle("Talking speed")
     }
 }
 

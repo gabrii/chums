@@ -12,7 +12,7 @@
 //
 // Each run gives the watch what a Claude Code session gives it, in the same words: the hub's hook vocabulary
 // (UserPromptSubmit, PreToolUse, PostToolUse, Stop, StopFailure, PreCompact…), approval cards and spoken replies.
-// Orders arrive through deliver(); the agent replies with chums_reply / chums_show from the Chums MCP server
+// Orders arrive through deliver(); the agent replies with chums_reply / chums_show / chums_soul from the Chums MCP server
 // (channel/chums-channel.mjs in tools-only mode), and when a turn from the watch ends without one, the hub speaks the
 // first sentence of the agent's last message instead, so the watch never stays silent.
 import { spawn, execFileSync } from 'node:child_process'
@@ -84,7 +84,7 @@ function acpTool(tc) {
   }
 }
 // the agent calling Chums' own tools: never an event or an approval card, like mcp__chums__* in Claude Code
-const CHUMS_TOOL = /chums[\w.-]*(reply|show)\b/i
+const CHUMS_TOOL = /chums[\w.-]*(reply|show|soul)\b/i
 const isChums = tc => CHUMS_TOOL.test(`${tc.title ?? ''} ${tc.toolCallId ?? ''} ${JSON.stringify(tc._meta ?? '')}`)
 
 // ---------- one agent's process, kept running ----------

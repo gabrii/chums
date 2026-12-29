@@ -65,6 +65,9 @@ final class Rig {
     var onAllow: (() -> Void)?
     var onDeny: (() -> Void)?
     var onHaptic: ((Haptic) -> Void)?
+    /// What waits for your answer, and whether it may knock now (the app names it; see Nag in Pace.swift).
+    var nag = Nag()
+    var knocks: Bool { nag.knocks(at: Date().timeIntervalSinceReferenceDate) }
     enum Haptic { case click, strong, success, failure, notification, start, settle }   // settle: something set down in its place
 
     // springs
@@ -286,7 +289,7 @@ final class Rig {
         }
         if W.loose != nil || W.jolt != nil { S.tilt.t = 0; S.spin.t = 0 }
         if state == .done && stateT > (staged?.holds[.done] ?? 2.4) && !W.busy { settle() }
-        if state == .needs && clip == nil && stateT > 3.2 { clip = .knock(); stateT = 0.01 }
+        if state == .needs && clip == nil && stateT > 3.2 && knocks { clip = .knock(); stateT = 0.01 }
         if state == .approval {
             hold = holding ? min(1, hold + dt / 1.0) : max(0, hold - dt * 1.6)
             if hold >= 1 { holding = false; hold = 0; onHaptic?(.success); onAllow?() }

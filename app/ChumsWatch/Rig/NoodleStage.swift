@@ -225,7 +225,7 @@ final class NoodleStage: Staged {
 
     func onState(_ r: Rig, _ s: ChumsState, prev: ChumsState?, variant: Bool) {
         state = s
-        if s == .needs { knock = 0 }
+        if s == .needs { knock = r.knocks ? 0 : 3.2 }
         if s != .idle { wander.shape = nil }
         wander.next = max(wander.next, t + rnd(14, 20))           // not straight after a change of state
         busyAt = t
@@ -269,7 +269,7 @@ final class NoodleStage: Staged {
             if c.kind != .stop { flow.kickWant = max(flow.kickWant, 0.035) }
         }
         if state == .needs {
-            let was = knock; knock += dt; if knock >= 3.2 { knock = 0 }
+            let was = knock; knock += dt; if knock >= 3.2 { knock = r.knocks ? 0 : 3.2 }
             if was < 0.25 && knock >= 0.25 { r.onHaptic?(.strong) }
         }
         // idle: now and then it goes off into another shape for a while, then comes back

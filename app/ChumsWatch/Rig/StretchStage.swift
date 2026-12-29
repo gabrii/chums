@@ -198,7 +198,7 @@ final class StretchStage: Staged {
     private func event(_ r: Rig, _ n: String, _ kind: String) {
         let a = anchors(r)
         switch kind {
-        case "contact": fx.append(FX(k: .glass, x: a.fx, y: a.fy + 6)); flexAt = nil; flex = 1; r.onHaptic?(.strong)
+        case "contact": fx.append(FX(k: .glass, x: a.fx, y: a.fy + 6)); flexAt = nil; flex = 1; if r.state != .needs || r.knocks { r.onHaptic?(.strong) }
         case "apex":
             let cols = [Color(hex: 0xFFB020), Color(hex: 0xFF5FAE), Color(hex: 0xF4F5F6), Color(hex: 0xFF7A3D), Color(hex: 0x7FE0B0)]
             for i in 0..<22 {

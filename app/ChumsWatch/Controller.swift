@@ -35,6 +35,17 @@ final class Controller {
     /// A reply stays on screen at least this long, even if speech ends sooner (or is muted).
     @ObservationIgnored private var speakUntil = 0.0
     @ObservationIgnored private var speechDone = false
+    /// By the clock on the wall (the rig's stands still while the screen is dimmed): when the line has been up long enough
+    /// to go on to the next one, and when it's over even if no one said the voice finished (a call cut it off, say).
+    @ObservationIgnored private var shownUntil = Date.distantPast
+    @ObservationIgnored private var speakLimit = Date.distantFuture
+    /// Replies that came while one was being said: each waits its turn.
+    @ObservationIgnored private var upNext: [(Spoken, (String) -> Void)] = []
+    var moreToSay: Bool { !upNext.isEmpty }
+    /// The last line has been said and shown.
+    @ObservationIgnored var onQuiet: (() -> Void)?
+    /// Counts the lines said and hushed: a voice that arrives late can tell its line is over.
+    @ObservationIgnored private(set) var speechTurn = 0
     @ObservationIgnored private var speechKind: String?
     @ObservationIgnored private var speechLabel = ""
     /// A problem worth showing while nothing else is (keyring mode failed, say).
@@ -94,13 +105,16 @@ final class Controller {
 
         // interactions and interruptions come first (this agent's; another's approval is its pill and the badge)
         if let a = s?.approvals.first(where: { $0.session == agent }) {
-            rig.approvalTitle = a.summary ?? a.description
-            rig.approvalDetail = a.tool == "Bash" ? a.description : a.tool
+            // a change to its soul: the card says which part, and the agent says the change itself
+            rig.approvalTitle = a.tool == "Soul" ? "Change its soul" : a.summary ?? a.description
+            rig.approvalDetail = ["Bash", "Soul"].contains(a.tool) ? a.description : a.tool
             rig.label = a.tool.uppercased()
             // the iPhone draws its own card under the character: there it stays full size and asks (needs)
             let asks: ChumsState = rig.chrome ? .approval : .needs
             if rig.state != asks { rig.setState(asks) }                     // the tap comes from HubClient.onApproval
+            rig.nag.waits(for: a.requestId, at: Date().timeIntervalSinceReferenceDate)
             asking = true
+            if talk == .speaking && spokenOut { finishSpeaking() }           // what was said with the card up is over: the next line
             return
         }
         switch talk {
@@ -114,7 +128,7 @@ final class Controller {
         case .speaking:
             if rig.state != .speaking { rig.setState(.speaking) }
             rig.label = speechLabel                                   // an approval may have borrowed the label
-            if speechDone && rig.t >= speakUntil { finishSpeaking() }
+            if spokenOut { finishSpeaking() }
             return
         case .none: break
         }
@@ -127,6 +141,8 @@ final class Controller {
         }
         if rig.inOneShot { return }
         if rig.state != rest || rig.variant != variant { rig.setState(rest, variant: variant) }
+        // it knocks from when you can see it asks (once it has been said), not from when the question came
+        rig.nag.waits(for: rest == .needs ? "\(agent): \(caption)" : nil, at: Date().timeIntervalSinceReferenceDate)
         rig.label = label
         rig.caption = rig.t < echoUntil ? echo : caption
         rig.subCaption = sub
@@ -220,19 +236,29 @@ final class Controller {
             echo = line.text; echoUntil = rig.t + 3; return
         default: break
         }
+        if ["done", "question", "blocked"].contains(line.kind) { Alerts.post(alertTitle(line), line.text) }
+        // one reply at a time: a second one waits until the first has been said
+        if talk == .speaking {
+            upNext.append((line, speak)); if upNext.count > 5 { upNext.removeFirst() }
+            return
+        }
+        say(line, speak: speak)
+    }
+
+    private func say(_ line: Spoken, speak: (String) -> Void, tap: Bool = true) {
         rig.caption = line.artifact == nil ? line.text : ""      // something it showed you: its pill says it instead
         echoUntil = 0
         if line.kind == "done" { lastDoneAt = rig.t }
-        if ["done", "question", "blocked"].contains(line.kind) { Alerts.post(alertTitle(line), line.text) }
 #if os(watchOS)
         // (the iPhone taps once for a new line itself, HomeView's soft tap); lines that land together tap once
-        if rig.t - lastLineTap > 1.5 { lastLineTap = rig.t; haptic(line.kind == "blocked" ? .failure : line.kind == "question" ? .notification : .success) }
+        if tap && !asking && rig.t - lastLineTap > 1.5 { lastLineTap = rig.t; haptic(line.kind == "blocked" ? .failure : line.kind == "question" ? .notification : .success) }
 #endif
-        talk = .speaking; speechDone = false; speechKind = line.kind
-        speakUntil = rig.t + max(3, Double(line.text.count) / 24 + 2.5)      // typed at 24 characters a second, then read
+        talk = .speaking; speechDone = false; speechKind = line.kind; speechTurn += 1
+        let shown = max(3, Double(line.text.count) / 24 + 2.5)               // typed at 24 characters a second, then read
+        speakUntil = rig.t + shown
+        shownUntil = Date() + shown; speakLimit = Date() + 20 + Double(line.text.count) / 6
         speechLabel = ""
-        rig.label = speechLabel
-        rig.setState(.speaking)
+        if !asking { rig.label = speechLabel; rig.setState(.speaking) }      // a card that's up stays up
         speak(line.text)
     }
 
@@ -245,10 +271,27 @@ final class Controller {
     func speechFinished(kind: String?) {
         guard talk == .speaking else { return }
         speechDone = true
-        if rig.t >= speakUntil { finishSpeaking() }
+        if spokenOut { finishSpeaking() }
+    }
+    private var spokenOut: Bool {
+        let now = Date()
+        return now >= speakLimit || speechDone && (rig.t >= speakUntil || !upNext.isEmpty && now >= shownUntil)
+    }
+    /// Reading aloud was stopped: what was still to be said stays in the conversation, unspoken.
+    func hushed() {
+        upNext = []; speechTurn += 1
+        if talk == .speaking { talk = .none; speechDone = false }
     }
     private func finishSpeaking() {
         talk = .none; speechDone = false
+        // the next reply, unless it's old by now (the watch slept in between); a question still taps your wrist
+        while !upNext.isEmpty {
+            let (line, speak) = upNext.removeFirst()
+            if let at = line.at, Date().timeIntervalSince1970 * 1000 - at > 180_000 { continue }
+            return say(line, speak: speak, tap: ["question", "blocked"].contains(line.kind))
+        }
+        onQuiet?()
+        if asking { return }
         if speechKind == "done" && toolsSinceOrder > 0 { toolsSinceOrder = 0; lastDoneAt = rig.t; rig.setState(.done) } else { rig.settle() }
     }
 

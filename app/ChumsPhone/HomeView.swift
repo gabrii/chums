@@ -160,6 +160,7 @@ struct HomeView: View {
         case "Write": return ("Asks to write \(file ?? "a file")", false)
         case "Bash": return ("Asks to run a command", false)                    // the card under it shows which
         case "WebFetch": return ("Asks to open \(URL(string: input["url"] as? String ?? "")?.host() ?? "a page")", false)
+        case "Soul": return ("Asks to change its soul", false)
         default: return ("Asks to use \(a.tool)", false)
         }
     }

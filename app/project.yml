@@ -44,6 +44,8 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIUserInterfaceStyle: Dark
         NSMicrophoneUsageDescription: Listens only while you hold the microphone (or after you open Chums to talk).
+        # reads replies to what you asked on the watch in your headphones, with the iPhone in your pocket (HeadphoneVoice)
+        UIBackgroundModes: [audio]
         NSCameraUsageDescription: Takes a photo to send to an agent, when you choose Take Photo.
         CFBundleURLTypes:
           - CFBundleURLName: chums

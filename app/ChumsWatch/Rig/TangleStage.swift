@@ -223,7 +223,7 @@ final class TangleStage: Staged {
         state = s; stateT = 0
         switch s {
         case .done: hop.v = -220; squash.v -= 2; kick(radial: 60)                 // it bursts open
-        case .needs: knock = 0
+        case .needs: knock = r.knocks ? 0 : 3.2
         case .listening: squash.v += 2
         case .blocked: squash.v -= 3; kick(radial: -60)                            // it winds up tight
         case .dizzy: tangle = max(tangle, 0.85); tanglePeak = 0                    // knocked loose (it re-knots at the end)
@@ -365,7 +365,7 @@ final class TangleStage: Staged {
             if c.kind != .stop { flick(); hop.v = min(hop.v, -90); toolFlash = 0.6 }
         }
         if state == .needs {
-            let was = knock; knock += dt; if knock >= 3.2 { knock = 0 }
+            let was = knock; knock += dt; if knock >= 3.2 { knock = r.knocks ? 0 : 3.2 }
             if was < 0.2 && knock >= 0.2 { bump = 1; squash.v += 2.4; r.onHaptic?(.strong); kick(radial: 90) }
         }
         if state == .idle && finger == nil && crownIdle > 3 {

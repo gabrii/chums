@@ -96,6 +96,7 @@ struct HubState: Decodable {
     let tools: [ToolInfo]?
     let agents: [AgentInfo]?
     var runtimes: [String]? = nil   // what an agent can be switched to on this Mac
+    var speed: Double? = nil        // how fast the Mac's voices talk (1: as they are); nil when it doesn't voice replies
 }
 
 /// An agent's soul as the watch shows it: who it is, what it looks after, what it refers to the others, its voice.
@@ -169,6 +170,19 @@ final class HubClient {
         c.waitsForConnectivity = true          // watchOS brings a network path up on demand; wait for it instead of failing
         return URLSession(configuration: c)
     }()
+
+    /// The hub holds a poll until something changes, up to this many seconds: each answer wakes the radio, so with nothing
+    /// new the watch hears from the Mac once a minute. What does change still arrives at once.
+    private static let wait = 60
+    /// The long polls have a session of their own, whose time limits fit them.
+    private let pollSession: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = Double(HubClient.wait) + 15
+        c.timeoutIntervalForResource = Double(HubClient.wait) + 20
+        c.waitsForConnectivity = true
+        return URLSession(configuration: c)
+    }()
+    @ObservationIgnored private var lastAnswer = Date.distantPast
 
     private var base: String { Self.hosts[hostIndex % Self.hosts.count] }
 
@@ -249,11 +263,14 @@ final class HubClient {
         await pickHost()
         while !Task.isCancelled {
             do {
-                let (data, resp) = try await urlSession.data(for: request("/v1/state?since=\(first ? 0 : rev)\(deviceQuery)", timeout: 28))
+                // the first one, and one after a failure, are short: they find out if the Mac is there
+                let long = !first && failures == 0
+                let (data, resp) = try await (long ? pollSession : urlSession).data(for: request(
+                    "/v1/state?since=\(first ? 0 : rev)\(long ? "&wait=\(Self.wait)" : "")\(deviceQuery)", timeout: long ? Double(Self.wait) + 15 : 28))
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 guard code == 200 else { throw code == 401 ? URLError(.userAuthenticationRequired) : URLError(.badServerResponse) }
                 apply(try JSONDecoder().decode(HubState.self, from: data), initial: !loaded)
-                first = false; loaded = true
+                first = false; loaded = true; lastAnswer = Date()
                 connected = true
                 lastError = nil
                 failingSince = nil
@@ -302,12 +319,15 @@ final class HubClient {
         return await post("/v1/utterance", body: data, contentType: "audio/m4a", headers: h)
     }
 
+    @ObservationIgnored private var budget = EventBudget()
     /// One line for the hub's log (~/.chums/watch-events.log): what the watch did, so it can be checked from the Mac.
     func event(_ text: String) {
 #if targetEnvironment(simulator)
         let text = "[sim] " + text                                   // the Simulator reports to the same hub
 #endif
-        guard let body = try? JSONSerialization.data(withJSONObject: ["text": text]) else { return }
+        // each line is a request: a few at once, then one every 10 s, and it says how many it left out
+        guard let left = budget.take(at: Date().timeIntervalSinceReferenceDate) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: ["text": left > 0 ? "\(text) (\(left) lines before it not sent)" : text]) else { return }
         let r = request("/v1/event", method: "POST", body: body, timeout: 5)
         Task { _ = try? await urlSession.data(for: r) }
     }
@@ -345,6 +365,14 @@ final class HubClient {
     /// An agent's voice; nil once the hub has it, else why not.
     func setVoice(_ agent: String, voice: String) async -> String? {
         let req = request("/v1/agents/\(agent)/voice", method: "POST", body: try? JSONEncoder().encode(["voice": voice]), timeout: 10)
+        guard let (data, resp) = try? await urlSession.data(for: req) else { return "Can't reach your Mac" }
+        if (resp as? HTTPURLResponse)?.statusCode == 200 { return nil }
+        return (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "Couldn't change it"
+    }
+
+    /// How fast every agent talks (0.5 to 2); nil once the hub has it, else why not.
+    func setSpeed(_ speed: Double) async -> String? {
+        let req = request("/v1/speed", method: "POST", body: try? JSONEncoder().encode(["speed": speed]), timeout: 10)
         guard let (data, resp) = try? await urlSession.data(for: req) else { return "Can't reach your Mac" }
         if (resp as? HTTPURLResponse)?.statusCode == 200 { return nil }
         return (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "Couldn't change it"
@@ -442,9 +470,10 @@ final class HubClient {
         return r != nil
     }
 
-    /// The screen woke or you touched it while the Mac was out of reach: look again now instead of after the timeout.
+    /// The screen woke or you touched it while the Mac was out of reach, or hasn't answered for a while (the connection
+    /// may have died while the watch slept): look again now instead of after the timeout.
     func nudge() {
-        guard pollTask != nil, !connected || lastError != nil else { return }
+        guard pollTask != nil, !connected || lastError != nil || Date().timeIntervalSince(lastAnswer) > 25 else { return }
         stop(); start()
     }
 

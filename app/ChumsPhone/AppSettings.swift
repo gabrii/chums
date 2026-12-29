@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The iPhone app's own settings (each agent's are in its card: what it runs on, its voice, its soul), on a card that
-/// slides up (drag it down to put it away): the connection to your Mac, reading replies aloud, haptics, the agents'
-/// order, and which build this is.
+/// slides up (drag it down to put it away): the connection to your Mac, reading replies aloud and how fast, haptics, the
+/// agents' order, and which build this is.
 struct AppSettings: View {
     let hub: HubClient
     var character: String = Agents.fallback          // the agent on screen: its colours are the card's ground
@@ -12,7 +12,9 @@ struct AppSettings: View {
     @State private var ms: Double?
     @State private var checking = false
     @State private var checked = false
+    @State private var speed = TalkingSpeed()
 
+    private var voice: String? { hub.state?.agents?.first { $0.character == character }?.voice }
     private var host: String { URL(string: hub.address)?.host() ?? hub.address }
     private var version: String {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
@@ -55,10 +57,31 @@ struct AppSettings: View {
                 card {
                     Toggle("Read replies aloud", isOn: $speak).font(.body).frame(minHeight: 44)
                     divider
+                    if let now = hub.state?.speed {
+                        row("Talking speed") {
+                            Menu {
+                                ForEach(TalkingSpeed.choices(with: now), id: \.self) { s in
+                                    Button { speed.pick(s, hub: hub, voice: voice) } label: {
+                                        if s == now { Label(TalkingSpeed.label(s), systemImage: "checkmark") } else { Text(TalkingSpeed.label(s)) }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if speed.saving != nil { ProgressView().controlSize(.small).tint(.white) }
+                                    Text(TalkingSpeed.label(speed.saving ?? now)).monospacedDigit()
+                                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                                }
+                                .foregroundStyle(Ink.quiet).frame(minHeight: 44).contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Talking speed").accessibilityValue(TalkingSpeed.label(now))
+                        }
+                        divider
+                    }
                     Toggle("Haptics", isOn: $haptics).font(.body).frame(minHeight: 44)
                 }
                 .toggleStyle(InkToggle())
-                note("Replies to what you say on the iPhone are read aloud here, each in its agent's voice. Off, they only show in the conversation.")
+                note("Replies to what you say on the iPhone are read aloud here, each in its agent's voice. Off, they only show in the conversation. The talking speed is for every agent, here and on the watch.")
+                if let e = speed.error { note(e) }
 
                 if !order.isEmpty {
                     card {

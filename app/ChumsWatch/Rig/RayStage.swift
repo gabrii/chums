@@ -156,7 +156,7 @@ final class RayStage: Staged {
             hop.v = -240; squash.v += 3
             for i in arms.indices { arms[i].fv += rnd(-5, 5) }
         case .listening: squash.v += 2
-        case .needs: knock = 0
+        case .needs: knock = r.knocks ? 0 : 3.2
         case .blocked: squash.v -= 2
         default: break
         }
@@ -239,7 +239,7 @@ final class RayStage: Staged {
         }
         // needs you: a knock every few seconds
         if state == .needs {
-            let was = knock; knock += dt; if knock >= 3.2 { knock = 0 }
+            let was = knock; knock += dt; if knock >= 3.2 { knock = r.knocks ? 0 : 3.2 }
             if was < 0.2 && knock >= 0.2 { bump = 1; squash.v += 2.5; r.onHaptic?(.strong) }
         }
         minis += ((state == .subagents ? 1 : 0) - minis) * min(1, dt * 3)

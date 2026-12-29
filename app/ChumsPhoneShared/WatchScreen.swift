@@ -12,8 +12,8 @@ import UIKit
         if let k = CharacterKind(id: agent.character) { r.character = k }
         let look = Self.look(agent, state)
         if let a = state?.approval(for: agent.id) {
-            r.approvalTitle = a.summary ?? a.description
-            r.approvalDetail = a.tool == "Bash" ? a.description : a.tool
+            r.approvalTitle = a.tool == "Soul" ? "Change its soul" : a.summary ?? a.description
+            r.approvalDetail = ["Bash", "Soul"].contains(a.tool) ? a.description : a.tool
         }
         r.restState = look.state
         r.setState(look.state)

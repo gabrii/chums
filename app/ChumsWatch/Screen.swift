@@ -20,6 +20,7 @@ final class ScreenModel {
     private let recorder = Recorder()
     private let speaker = Speaker()
     private let motion = CMMotionManager()
+    @ObservationIgnored private var motionPace = MotionPace()
     @ObservationIgnored private var lastDate: Date?
     @ObservationIgnored private var micAllowed = true
     /// Something that went wrong, in words, for a screen that doesn't draw the watch's caption (the iPhone shows it as a
@@ -53,7 +54,7 @@ final class ScreenModel {
     func setAgent(_ id: String) {
         guard id != controller.agent else { return }
         controller.agent = id
-        if controller.talk == .speaking { controller.talk = .none }
+        controller.hushed()
         hub.event("agent: \(id)")
     }
 
@@ -64,6 +65,24 @@ final class ScreenModel {
         rig.onHaptic = { Haptics.play($0) }
         rig.onAllow = { [weak self] in guard let self else { return }; self.answer(true, self.g.approval) }
         speaker.onFinish = { [weak self] in self?.controller.speechFinished(kind: self?.spokenKind) }
+        speaker.moreToSay = { [weak self] in self?.controller.moreToSay ?? false }
+        controller.onQuiet = { [weak self] in self?.speaker.giveBack() }
+    }
+
+    /// Reads a line on this device: the Mac's voice when it rendered one (in the answer itself, else fetched), else the
+    /// device's own.
+    private func read(_ line: Spoken, _ text: String) {
+        if let b64 = line.audioData, let d = Data(base64Encoded: b64), speaker.play(d) {
+            hub.event("speech: \(line.agent ?? "?") inline \(d.count / 1024) KB")
+        } else if let path = line.audio {
+            let turn = controller.speechTurn
+            Task {
+                let d = await hub.speech(path)
+                guard turn == controller.speechTurn else { return }                  // hushed, or on to the next line
+                if let d, speaker.play(d) { hub.event("speech: \(line.agent ?? "?") fetched") }
+                else { speaker.speak(text); hub.event("speech: \(line.agent ?? "?") the watch's voice (no audio)") }
+            }
+        } else { speaker.speak(text) }
     }
 
     /// Runs once for the model SwiftUI keeps. SwiftUI may build and drop extra copies of the screen, so anything
@@ -96,15 +115,22 @@ final class ScreenModel {
                 voiceOn = false                       // the Simulator plays through the Mac's speakers; it never speaks
 #endif
                 if voiceOn && line.speaksHere && ["done", "question", "blocked", "working", "status", "ask", "info", "artifact"].contains(line.kind) && self.controller.talk != .listening {
-                    // the Mac's voice when it rendered one (in the answer itself, else fetched), else the watch's own
-                    if let b64 = line.audioData, let d = Data(base64Encoded: b64), self.speaker.play(d) {
-                        self.hub.event("speech: \(line.agent ?? "?") inline \(d.count / 1024) KB")
-                    } else if let path = line.audio {
-                        Task {
-                            if let d = await self.hub.speech(path), self.speaker.play(d) { self.hub.event("speech: \(line.agent ?? "?") fetched") }
-                            else { self.speaker.speak(text); self.hub.event("speech: \(line.agent ?? "?") the watch's voice (no audio)") }
+#if os(watchOS)
+                    let turn = self.controller.speechTurn
+                    Task {
+                        let phone = await PhoneVoice.shared.speak(text, path: line.audio)
+                        guard turn == self.controller.speechTurn else { PhoneVoice.shared.hush(); return }     // hushed meanwhile
+                        guard let phone else {
+                            if let why = PhoneVoice.shared.why { self.hub.event("speech: not on the iPhone: \(why)") }
+                            return self.read(line, text)
                         }
-                    } else { self.speaker.speak(text) }
+                        self.hub.event("speech: \(line.agent ?? "?") on the iPhone's headphones, \(phone.how); answered in \(String(format: "%.1f", phone.took)) s")
+                        try? await Task.sleep(for: .seconds(phone.seconds))
+                        if turn == self.controller.speechTurn { self.controller.speechFinished(kind: line.kind) }
+                    }
+#else
+                    self.read(line, text)
+#endif
                 } else { self.controller.speechFinished(kind: line.kind) }
             }
         }
@@ -112,6 +138,7 @@ final class ScreenModel {
         startMotion()
         // its prompt would cover the self-test and Simulator captures (-quiet YES)
 #if os(watchOS)
+        PhoneVoice.shared.setUp()
         // (the iPhone doesn't poll in the background, so it has nothing to notify you of)
         if !UserDefaults.standard.bool(forKey: "selftest") && !UserDefaults.standard.bool(forKey: "quiet") { Alerts.setUp() }
 #endif
@@ -212,7 +239,17 @@ final class ScreenModel {
         let others = all.filter { $0.id != me }.enumerated().sorted { (urgency($0.element), $0.offset) < (urgency($1.element), $1.offset) }.map(\.element)
         rig.faces = all.count <= 1 ? [] : [(mine, false)] + others.prefix(2).map { ($0.character, $0.needs || $0.id == fake) }
         rig.voiceInput = rig.state == .listening ? (Self.fakeVoice ? Self.voiceLike(rig.t) : recorder.level) : nil
-        rig.tick(dt)
+        let steps = DrawPace.steps(dt)
+        for _ in 0..<steps.count { rig.tick(steps.dt) }
+    }
+
+    /// How long the watch may keep a frame on screen now (DrawPace).
+    var drawEvery: Double? {
+        let playing = g.down || Date().timeIntervalSince(lastInput) < 1.5 || rig.state == .dizzy || rig.trauma > 0.05 || rig.levelPlaying
+        let resting = [.idle, .sleep, .blocked].contains(rig.state) || rig.state == .needs && !rig.knocks
+        // Noodle's frames and Pix's pixels change at most 24 times a second: 30 is enough for them at their fastest
+        if rig.character.framed { return resting && !playing ? DrawPace.rest : DrawPace.moving }
+        return DrawPace.interval(playing: playing, calm: rig.staged?.calm ?? false, resting: resting)
     }
 
     /// Simulator captures (-fakeVoice YES): no one speaks into the Mac, so the waveform follows a made-up voice.
@@ -339,10 +376,13 @@ final class ScreenModel {
 
     private func beginTalk() {
         guard micAllowed else { tell(Self.micRefused); return }
-        speaker.stop()
+        hush(talking: true)
         do {
             try recorder.start()
             talkApproval = g.approval; talkAgent = controller.agent
+#if os(watchOS)
+            PhoneVoice.shared.ask()
+#endif
             controller.talk = .listening
             Haptics.play(.start)
             // a hold that never ends (a sleeve on the screen) stops after 30 s; on the iPhone, where a tap keeps it
@@ -367,7 +407,7 @@ final class ScreenModel {
     var talkLevel: Double { Self.fakeVoice ? Self.voiceLike(rig.t) : recorder.level ?? 0 }
     func startSoulTalk() -> Bool {
         guard micAllowed else { return false }
-        speaker.stop()
+        hush(talking: true)
         do { try recorder.start(); Haptics.play(.start); return true } catch { return false }
     }
     /// Let go: nil when it was canceled (or too short); otherwise the hub's proposal, question or reason it failed.
@@ -421,6 +461,7 @@ final class ScreenModel {
             Haptics.play(.failure); tell("That request changed. Look again."); return
         }
         controller.verdictAllowed = allow
+        if hub.state?.approvals.first(where: { $0.requestId == id })?.tool == "Soul" { hush() }     // it was saying the change: you've heard enough
         Task {
             if await hub.verdict(id, allow: allow) { Haptics.play(allow ? .success : .failure) }
             else { controller.verdictAllowed = nil; Haptics.play(.failure); tell("Can't reach your Mac. Try again.") }
@@ -455,15 +496,20 @@ final class ScreenModel {
     /// Typed words, sent as if said; nil when they couldn't go.
     func send(text: String, files: [String] = []) async -> RouteResult? {
         controller.orderSent()
-        speaker.stop()
+        hush()
         let r = await hub.say(text, agent: controller.agent, files: files)
         if r == nil { Haptics.play(.failure); tell(hub.connected ? "Couldn't send that. Try again." : "Can't reach your Mac.") }
         return r
     }
     /// Allow or deny an approval (the iPhone's card).
     func decide(_ requestId: String, allow: Bool) { answer(allow, requestId) }
-    /// Stop reading aloud (the iPhone mutes when you start typing).
-    func hush() { speaker.stop() }
+    /// Stop reading aloud, and what was still to be said with it (you talk, or the iPhone mutes when you start typing).
+    func hush(talking: Bool = false) {
+        speaker.stop(talking: talking); controller.hushed()
+#if os(watchOS)
+        PhoneVoice.shared.hush()
+#endif
+    }
 
     // MARK: self-test: synthetic touches through the real gesture path (launch with -selftest YES)
 
@@ -584,7 +630,8 @@ final class ScreenModel {
 
     private func startMotion() {
         guard motion.isDeviceMotionAvailable else { return }
-        motion.deviceMotionUpdateInterval = 1.0 / 50
+        motionPace.reset()
+        motion.deviceMotionUpdateInterval = motionPace.interval
         motion.startDeviceMotionUpdates(to: .main) { [weak self] m, _ in
             guard let self, let m else { return }
             // the sensors' axes (y up the screen, z out of it) turned into the screen's (y down, z toward you)
@@ -592,7 +639,11 @@ final class ScreenModel {
             let a = m.userAcceleration
             self.rig.motion(a.x, -a.y, a.z)
             let w = m.rotationRate
-            StayOn.shared.motion(rotation: sqrt(w.x * w.x + w.y * w.y + w.z * w.z), accel: sqrt(a.x * a.x + a.y * a.y + a.z * a.z), gravityZ: m.gravity.z)
+            let turning = sqrt(w.x * w.x + w.y * w.y + w.z * w.z), moving = sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+            StayOn.shared.motion(rotation: turning, accel: moving, gravityZ: m.gravity.z)
+            // 50 samples a second only while there's motion to follow, else 10
+            if let every = self.motionPace.sample(rotation: turning, accel: moving, busy: self.g.down || self.rig.levelPlaying || self.rig.state == .dizzy,
+                                                  at: Date().timeIntervalSinceReferenceDate) { self.motion.deviceMotionUpdateInterval = every }
         }
     }
 }
@@ -636,11 +687,12 @@ final class EngineClock: NSObject {
 final class Perf {
     private var n = 0, sum = 0.0, maxMs = 0.0, late = 0, active = 0.0, last: Date?, since = Date()
     private var cpu0 = Perf.cpu()
-    func drew(_ ms: Double, at date: Date) {
+    /// `every`: how long this frame was meant to stay up (DrawPace); late is well past that.
+    func drew(_ ms: Double, at date: Date, every: Double) {
         n += 1; sum += ms; maxMs = max(maxMs, ms)
         if let l = last {
             let gap = date.timeIntervalSince(l)
-            if gap < 0.5 { active += gap; if gap > 0.05 { late += 1 } }      // longer gaps: dimmed, or the card was up
+            if gap < 0.5 { active += gap; if gap > max(0.05, every * 1.5) { late += 1 } }      // longer gaps: dimmed, or the card was up
         }
         last = date
     }

@@ -63,7 +63,7 @@ final class PeepsStage: Staged {
         doneT = s == .done ? 0 : nil
         dizzyT = s == .dizzy ? 0 : nil
         if s == .dizzy { orbit = 1; halo = 1 } else { halo = 0 }
-        if s == .needs { knock = 0 }
+        if s == .needs { knock = r.knocks ? 0 : 3.2 }
         readT = 0
     }
 
@@ -162,7 +162,7 @@ final class PeepsStage: Staged {
         // needs you: up close against the glass, knocking every few seconds, with a tap on the wrist
         if state == .needs {
             let was = knock; knock += dt
-            if knock >= 3.2 { knock = 0 }
+            if knock >= 3.2 { knock = r.knocks ? 0 : 3.2 }
             if was < 0.2 && knock >= 0.2 {
                 press = 1; off.vy -= 60
                 rings.append(Ring(x: Double(eyes.l.x + eyes.r.x) / 2, y: Double(eyes.l.y), t: 0, amp: 0.8)); r.onHaptic?(.strong)

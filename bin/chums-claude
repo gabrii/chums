@@ -73,7 +73,8 @@ rc=(--remote-control)
 node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).remoteControl === false ? 0 : 1)' \
   ~/.chums/config.json 2>/dev/null && rc=()
 
-# Speaking to the watch is always allowed; a reply that waits on an approval would never be heard.
+# Speaking to the watch is always allowed; a reply that waits on an approval would never be heard. So is asking to change
+# its own soul: the hub asks you about each change, and saves it only when you allow it.
 exec "${launcher[@]}" "${configs[@]}" "${rc[@]}" --settings "$HOOKS_JSON" \
-  --allowedTools mcp__chums__chums_reply \
+  --allowedTools mcp__chums__chums_reply mcp__chums__chums_soul \
   --dangerously-load-development-channels server:chums "$@"

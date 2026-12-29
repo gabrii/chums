@@ -17,40 +17,32 @@ import ObjectiveC
 final class StayOn {
     static let shared = StayOn()
     var onEvent: ((String) -> Void)?
-    var enabled = true { didSet { if !enabled { apply(held: false, force: true) } } }
+    var enabled = true { didSet { if enabled { sense.woke() } else { apply(held: false, first: true) } } }
 
-    private var lastMoved = Date.distantPast, facingSince: Date?, notFacingSince: Date?, current: Bool?, lastSet = Date.distantPast, flip = false
+    private var sense = HeldSense(), lastSet = Date.distantPast, flip = false
     /// The last touch or crown (the app tells it): the idle countdown runs from there.
     var lastInput = Date()
-    static let heldIdle = 600.0, restIdle = 20.0
+    static let heldIdle = 300.0, restIdle = 20.0
 
     /// Every motion sample: rotation rate in rad/s, the watch's own acceleration in g, gravity's z (−1: screen up).
     func motion(rotation: Double, accel: Double, gravityZ: Double) {
-        let now = Date()
-        if rotation > 0.06 || accel > 0.03 { lastMoved = now }
-        if gravityZ < -0.45 { facingSince = facingSince ?? now; notFacingSince = nil } else { notFacingSince = notFacingSince ?? now; if gravityZ > -0.3 { facingSince = nil } }
+        let was = sense.held, now = Date()
+        let held = sense.sample(rotation: rotation, accel: accel, gravityZ: gravityZ, at: now.timeIntervalSinceReferenceDate)
         guard enabled else { return }
-        // quick to decide it's held, slow to decide it isn't (a glance away or a still moment isn't putting it down):
-        // held once it faces you for half a second while moving; let go after 12 s without moving or 4 s facing away
-        let moving = now.timeIntervalSince(lastMoved) < 12
-        let held = current == true
-            ? moving && (notFacingSince.map { now.timeIntervalSince($0) < 4 } ?? true)
-            : moving && (facingSince.map { now.timeIntervalSince($0) > 0.5 } ?? false)
         // while held, set it again every 30 s (alternating a hair), in case a new value restarts the countdown
-        if held != current || (held && now.timeIntervalSince(lastSet) > 30) { apply(held: held) }
+        if held != was || (held && now.timeIntervalSince(lastSet) > 30) { apply(held: held, first: held != was) }
     }
 
     /// The screen woke: start from the resting idle time until the motion says it's held.
-    func woke() { current = nil }
+    func woke() { sense.woke() }
 
-    private func apply(held: Bool, force: Bool = false) {
-        let first = current != held
-        current = held; lastSet = Date(); flip.toggle()
+    private func apply(held: Bool, first: Bool) {
+        lastSet = Date(); flip.toggle()
         // put down, it sleeps 20 s from now (an idle time shorter than the time since your last touch sleeps at once)
         let rest = Date().timeIntervalSince(lastInput) + Self.restIdle
         let idle = held ? Self.heldIdle + (flip ? 0.5 : 0) : (enabled ? rest : 15)
         guard Self.set(idle: idle, sleepGesture: !held) else { if first { onEvent?("stay on: not available on this watchOS") }; return }
-        if first || force { onEvent?(held ? "stay on: held and facing you, screen stays on (idle \(Int(idle)) s, no wrist-down dim)" : "stay on: put down, sleeps in \(Int(Self.restIdle)) s") }
+        if first { onEvent?(held ? "stay on: held and facing you, screen stays on (idle \(Int(idle)) s, no wrist-down dim)" : "stay on: put down, sleeps in \(Int(Self.restIdle)) s") }
     }
 
     private typealias SetIdle = @convention(c) (AnyObject, Selector, Double, Bool, Bool) -> Void

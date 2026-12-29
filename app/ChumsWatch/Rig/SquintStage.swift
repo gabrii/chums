@@ -172,7 +172,7 @@ final class SquintStage: Staged {
     func onState(_ r: Rig, _ s: ChumsState, prev: ChumsState?, variant: Bool) {
         state = s; fidget = nil; nextFidget = rnd(12, 20)
         if s == .done { hop.v = -230; for i in 0..<5 { parts[i].v += P2(rnd(-30, 30), rnd(-60, -20)) } }
-        if s == .needs { knock = 0 }
+        if s == .needs { knock = r.knocks ? 0 : 3.2 }
         busyAt = t
     }
 
@@ -274,7 +274,7 @@ final class SquintStage: Staged {
         hop.v += 1100 * dt; hop.y += hop.v * dt; if hop.y > 0 { hop.y = 0; hop.v = 0 }
         // needs you: a knock every few seconds
         if state == .needs {
-            let was = knock; knock += dt; if knock >= 3.2 { knock = 0 }
+            let was = knock; knock += dt; if knock >= 3.2 { knock = r.knocks ? 0 : 3.2 }
             if was < 0.2 && knock >= 0.2 { hop.v = -120; r.onHaptic?(.strong); for i in 0..<5 { parts[i].v += P2(0, 60) } }
         }
         // blocked: a shake of the head now and then

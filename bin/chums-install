@@ -4,16 +4,28 @@
 # after the hub's token or public address changed, and within 7 days when you sign with a free Personal Team.
 # Needs: the watch known to Xcode (xcrun devicectl list devices), Developer Mode on the watch, an Apple ID in Xcode.
 # Settings (environment or ~/.chums/config.json): CHUMS_TEAM / "team", CHUMS_BUNDLE / "bundleId". See tools/common.zsh.
+# In two parts, so nobody waits by the watch for a build:  chums-install --build  builds and signs, with no device
+# needed;  chums-install --built  puts that build on the devices, and stops if the code has changed since.
 # What each error means and how to fix it: docs/troubleshooting.md.
 set -e
 ROOT="${0:A:h:h}"
 source "$ROOT/tools/common.zsh"
 chums_help "$@"
+MODE=${1:-all}
+[[ $MODE == (all|--build|--built) ]] || chums_die "unknown option $1 (see bin/chums-install --help)"
 : ${DEVELOPER_DIR:=/Applications/Xcode.app/Contents/Developer}; export DEVELOPER_DIR
 [[ -d $DEVELOPER_DIR ]] || chums_die "Xcode not found at $DEVELOPER_DIR. Install Xcode 26 or later, or set DEVELOPER_DIR."
 chums_need xcodegen "Install it with: brew install xcodegen"
 chums_need_config
 
+APP="$ROOT/app/build/sym/Release-watchos/ChumsWatch.app"
+if [[ $MODE == --built ]]; then
+  [[ -f "$APP/Info.plist" ]] || chums_die "there is no finished build. Run bin/chums-install --build first."
+  NEWER=$(find "$ROOT/app" -path "$ROOT/app/build" -prune -o -path '*.xcodeproj' -prune -o -name Info.plist -prune -o -name .DS_Store -prune -o -type f -newer "$ROOT/app/build/finished" -print 2>/dev/null | head -3)
+  [[ -f "$ROOT/app/build/finished" && -z "$NEWER" ]] || chums_die "the code has changed since the last build. Run bin/chums-install --build first.${NEWER:+ Changed: ${NEWER//$'\n'/, }}"
+fi
+
+if [[ $MODE != --build ]]; then
 # The watch first: the build takes minutes, and without a watch there is nothing to install it on.
 JSON=$(mktemp)
 xcrun devicectl list devices --json-output "$JSON" >/dev/null 2>&1 || true
@@ -54,7 +66,9 @@ if [[ -n "$WDEV" && "$WDEV" != enabled && "$WDEV" != unknown ]]; then
   exit 1
 fi
 echo "Watch: $WNAME"
+fi
 
+if [[ $MODE != --built ]]; then
 "$ROOT/tools/gen-config.sh"
 cd "$ROOT/app"
 mkdir -p build && chmod 700 build                 # the built apps hold the watch token: readable by you only
@@ -111,6 +125,15 @@ if ! grep -q "BUILD SUCCEEDED" "$LOG"; then
   echo "Known errors and their fixes: docs/troubleshooting.md"
   exit 1
 fi
+
+touch build/finished                              # --built compares the code's dates with this
+if [[ $MODE == --build ]]; then
+  echo "Built and signed. Put it on the watch and the iPhone with: bin/chums-install --built"
+  exit 0
+fi
+fi
+cd "$ROOT/app"
+[[ $MODE == --built ]] && CHUMS_BUNDLE=$(plutil -extract CFBundleIdentifier raw "$APP/Info.plist") && CHUMS_BUNDLE=${CHUMS_BUNDLE%.watchkitapp}
 
 ILOG=$(mktemp)
 # The wireless connection to the watch often drops the first attempt or two; retry.

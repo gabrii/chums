@@ -259,25 +259,33 @@ struct ArtifactCard: View {
     }
 }
 
-/// An agent asks to run something: what, and Allow or Deny (a spoken yes or no answers it too). On amber-tinted glass,
-/// over the conversation.
+/// An agent asks to run something, or to change its own soul: what, and Allow or Deny (a spoken yes or no answers it
+/// too). On amber-tinted glass, over the conversation.
 struct ApprovalCard: View {
     let approval: Approval
     let name: String
     let decide: (Bool) -> Void
     @State private var expanded = false
+    @State private var changeHeight: CGFloat = 80      // the change's own height: the card is no taller than it needs
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(Pal.amber)
-                Text("\(name) asks to use \(approval.tool)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text(soul ? "\(name) asks to change its soul" : "\(name) asks to use \(approval.tool)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             }
-            Text(approval.summary ?? approval.description).font(.subheadline).foregroundStyle(Color(white: 0.88))
-                .lineLimit(expanded ? nil : 3)
-                .fixedSize(horizontal: false, vertical: true)
-                .onTapGesture { withAnimation(Move.settle) { expanded.toggle() } }
-            if let detail {
+            if soul {
+                // all of the change, old and new: it's what you allow
+                ScrollView { change.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { changeHeight = $0 } }
+                    .scrollBounceBehavior(.basedOnSize).frame(height: min(changeHeight, 260))
+                    .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                Text(approval.summary ?? approval.description).font(.subheadline).foregroundStyle(Color(white: 0.88))
+                    .lineLimit(expanded ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onTapGesture { withAnimation(Move.settle) { expanded.toggle() } }
+            }
+            if !soul, let detail {
                 Text(detail).font(.footnote.monospaced()).foregroundStyle(Color(white: 0.72))
                     .lineLimit(expanded ? nil : 4).padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -296,6 +304,21 @@ struct ApprovalCard: View {
         }
         .padding(14)
         .glassEffect(.regular.tint(Pal.amber.opacity(0.12)), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private var soul: Bool { approval.tool == "Soul" }
+    /// The parts of the soul that change: each part's name, its old lines (−, dim) and its new ones (+, white).
+    private var change: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(approval.preview.components(separatedBy: "\n").enumerated()), id: \.offset) { _, l in
+                if l.hasPrefix("+ ") { Text(l.dropFirst(2)).foregroundStyle(.white).accessibilityLabel("New: \(l.dropFirst(2))") }
+                else if l.hasPrefix("− ") {
+                    Text(l.dropFirst(2)).strikethrough().foregroundStyle(Color(white: 0.55)).accessibilityLabel("Old: \(l.dropFirst(2))")
+                } else if !l.isEmpty { Text(l).font(.footnote.weight(.semibold)).foregroundStyle(Color(white: 0.72)).padding(.top, 2) }
+            }
+        }
+        .font(.subheadline).fixedSize(horizontal: false, vertical: true)
+        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The tool's input, readable (its command, file or address), unless the line above already says it.

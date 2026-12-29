@@ -52,6 +52,7 @@ what the watch and the iPhone app do:
   a text file, a video an agent showed);
 - read and change the agents' souls (`~/.chums/souls`): a change said by voice runs `claude -p` once on your account,
   and a typed one (`/v1/agents/<id>/soul/set`) is saved as written;
+- set how fast the agents talk (`/v1/speed`, which writes `tts.speed` in `~/.chums/config.json` and nothing else there);
 - switch an agent between Claude Code and Codex (`/v1/agents/<id>/runtime`, which stops one and starts the other),
   change its model (`/v1/agents/<id>/model`, which restarts it) and its voice (`/v1/agents/<id>/voice`);
 - change an agent's permission mode (`/v1/agents/<id>/permission`, which restarts it), including the modes that don't
@@ -94,7 +95,8 @@ API off the internet but keep it for your own devices: `bin/chums-tunnel`.
 - The hub's hostname is public, private or not. Tailscale issues a TLS certificate for the name, so it appears in certificate
   transparency logs. Assume people can find the URL; the token is what protects it.
 - `bin/chums-claude` starts Claude Code with `--dangerously-load-development-channels server:chums` (channels are a
-  research preview), allows `chums_reply` without asking (`--allowedTools`), and adds permission rules for that
+  research preview), allows `chums_reply` and `chums_soul` without asking (`--allowedTools`; the hub asks you about each
+  change to a soul before it saves it), and adds permission rules for that
   session only (its `--settings` file, `channel/hooks.json`): it may read `~/.chums/uploads` (the photos and files you
   send from the iPhone) without asking; its Edit, Write and MultiEdit tools may not write in `~/.chums/souls` (a shell
   command still could; the souls are yours to change, from the watch or the iPhone); and it may not open Claude Code's

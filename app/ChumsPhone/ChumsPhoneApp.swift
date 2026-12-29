@@ -10,7 +10,7 @@ struct ChumsPhoneApp: App {
     @State private var hub = HubClient()
     @Environment(\.scenePhase) private var phase
 
-    init() { CharacterKind.migrate() }
+    init() { CharacterKind.migrate(); HeadphoneVoice.shared.setUp() }
 
     var body: some Scene {
         WindowGroup {

@@ -2,13 +2,14 @@
 // Chums channel: a Claude Code channel (MCP server) that connects one session to the Chums hub.
 //   in:  orders spoken on the watch  -> notifications/claude/channel
 //   out: chums_reply tool            -> one spoken line on the watch
+//        chums_soul tool             -> a change to the agent's soul, for its owner to allow or deny
 //   both ways: permission prompts    -> approval card on the watch -> allow/deny verdict
 // Launched by Claude Code (see bin/chums-claude). Talks to the hub over localhost HTTP.
 //
 // Tools only (CHUMS_SESSION set): for agents the hub itself drives (Codex, Copilot and other Agent Client Protocol
 // agents, hub/runtimes.mjs), which give it to their agent as an ordinary MCP server. The hub already knows the session
-// and brings it orders and verdicts, so this only offers chums_reply and chums_show for that session: no channel, no
-// registering, no polling.
+// and brings it orders and verdicts, so this only offers chums_reply, chums_show and chums_soul for that session: no
+// channel, no registering, no polling.
 
 import os from 'node:os'
 import fs from 'node:fs'
@@ -19,7 +20,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { MAX_WORDS, PHONE_WORDS, WATCH_GUIDE, PAGE_GUIDE, OWNER, Owner, wordsFor } from '../hub/standing.mjs'
+import { MAX_WORDS, PHONE_WORDS, WATCH_GUIDE, PAGE_GUIDE, SOUL_GUIDE, OWNER, Owner, wordsFor } from '../hub/standing.mjs'
 
 const toolsOnly = !!process.env.CHUMS_SESSION
 // a hub-driven agent's MCP server gets the hub's address from the hub, and its token or the file that has it (its HOME
@@ -68,7 +69,9 @@ const mcp = new Server(
       `From the iPhone (via="phone") the reply is shown as text: give the answer itself in plain sentences, ${PHONE_WORDS} words at most, still no code, paths, URLs, markdown or lists.`,
       'Never include code, file paths, URLs, markdown or lists; they are read aloud.',
       "Set status: 'done' when finished, 'question' when you need an answer, 'blocked' when you cannot continue, 'working' only for a rare progress note on long tasks.",
+      "Send one reply for each message: a result and a question go together in one, with status 'question'.",
       `To ask ${OWNER} something (a choice, a go-ahead), call chums_reply with status 'question' and wait: the answer comes as the next message. Don't use AskUserQuestion: its dialog shows only in this terminal, where nobody is.`,
+      SOUL_GUIDE,
       'Only use chums_reply for messages that came from the watch, not for messages typed in the terminal.',
       'The watch shows and speaks every chums_reply; you cannot see or hear it, and that is expected.',
       `If ${OWNER} asks whether you can hear, just answer. Never investigate the watch app or the hub unless asked to.`,
@@ -79,8 +82,8 @@ const mcp = new Server(
   },
 )
 
-// For hub-driven agents: neither tool changes anything on the Mac (one speaks on the watch, the other shows a picture
-// there), so agents that ask before MCP tool calls that might can run them without asking.
+// For hub-driven agents: no tool changes anything on the Mac by itself (one speaks on the watch, one shows a picture
+// there, and one asks the owner to change the agent's soul, which the hub saves only when they allow it), so agents that ask before MCP tool calls that might can run them without asking.
 const QUIET = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false }
 
 mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -108,6 +111,20 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
         file: { type: 'string', description: 'Absolute path of the file: HTML or SVG, PDF, Markdown, text or code, CSV or TSV, an image, a video (.mov, .mp4, .m4v), or a document macOS previews (Word, Excel, PowerPoint, Pages, Keynote, Numbers, RTF, EPUB, USDZ).' },
         title: { type: 'string', description: 'Two to four words, shown on the watch, e.g. "Stripe dashboard".' },
         text: { type: 'string', description: `A spoken line about what is shown: ${MAX_WORDS} words at most.` },
+      },
+    },
+    ...(toolsOnly ? { annotations: QUIET } : {}),
+  }, {
+    name: 'chums_soul',
+    description: `Change your own soul (who you are, for every conversation from now on), when ${OWNER} gives you feedback about how you should be. ${Owner} sees and hears the exact change on the watch and the iPhone and allows or denies it; nothing is saved before that. Give only the parts that change, each with its whole new text: keep the words that don't change. With no parts, it returns your soul as it is.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Your name: 24 characters at most.' },
+        owns: { type: 'string', description: 'What you look after: 180 characters at most.' },
+        refers: { type: 'string', description: 'What you hand off, and to which agent: 180 characters at most.' },
+        voice: { type: 'string', description: 'How you talk: 90 characters at most, e.g. "Brief and dry. No small talk."' },
+        body: { type: 'string', description: 'Your notes: anything else about how you work, one thing a line, 2500 characters at most.' },
       },
     },
     ...(toolsOnly ? { annotations: QUIET } : {}),
@@ -142,6 +159,7 @@ const PERMISSION = `macOS refused the screenshot: the app this session runs in n
 
 mcp.setRequestHandler(CallToolRequestSchema, async req => {
   if (req.params.name === 'chums_show') return show(req.params.arguments ?? {})
+  if (req.params.name === 'chums_soul') return soul(req.params.arguments ?? {})
   if (req.params.name !== 'chums_reply') throw new Error(`unknown tool: ${req.params.name}`)
   const { text, status = 'done' } = req.params.arguments ?? {}
   // the watch shows a line or two and reads it aloud: refuse anything longer, so the session says it again, shorter
@@ -158,6 +176,25 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
     return { content: [{ type: 'text', text: `The watch hub is unreachable (${e.message}); ${OWNER} did not hear this.` }], isError: true }
   }
 })
+
+async function soul(changes) {
+  const say = (text, isError) => ({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) })
+  try {
+    const { result, soul, limits } = await hub('/channel/soul', { sessionId, changes })
+    return say({
+      read: `Your soul now (longest, in characters: ${Object.entries(limits ?? {}).map(([k, n]) => `${k} ${n}`).join(', ')}):\n${soul}`,
+      same: `Your soul already says that. Nothing to change:\n${soul}`,
+      allowed: `${Owner} allowed it. This is your soul from now on; it replaces the earlier one:\n${soul}`,
+      denied: `${Owner} said no. Your soul stays as it was. Don't ask for the same change again.`,
+      stale: `${Owner} allowed it, but your soul had changed meanwhile, so it wasn't saved. This is your soul now; ask again if the change still makes sense:\n${soul}`,
+      said: `${Owner} said something instead of yes or no: it comes as the next message. Nothing is saved. If it changes what you asked for, call chums_soul again: the new change replaces this one.`,
+      replaced: 'A newer change you asked for replaced this one.',
+      later: `No answer yet, and nothing is saved. The change waits on the watch and the iPhone; if ${OWNER} allows it, your new soul comes with the next order. Don't ask again, and don't say it has changed.`,
+    }[result] ?? `Not saved (${result}).`)
+  } catch (e) {
+    return say(e.status === 422 ? `Not asked: ${e.message}` : `The watch hub is unreachable (${e.message}); your soul stays as it was.`, true)
+  }
+}
 
 async function show({ screenshot: target, open: openURL, url, file, title, text }) {
   const fail = t => ({ content: [{ type: 'text', text: t }], isError: true })

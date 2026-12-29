@@ -436,6 +436,30 @@ struct AgentRuntimes: View {
     }
 }
 
+/// How fast every agent talks: the speeds to pick from, and a sample at the one you picked, in an agent's voice.
+@MainActor @Observable
+final class TalkingSpeed {
+    static let all = [0.8, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5, 1.75, 2]
+    /// "1.2x"
+    static func label(_ s: Double) -> String { String(format: "%gx", (s * 100).rounded() / 100) }
+    /// The speed set on the Mac too, when it was written there and isn't one of these.
+    static func choices(with now: Double) -> [Double] { all.contains(now) ? all : (all + [now]).sorted() }
+
+    private(set) var saving: Double?
+    private(set) var error: String?
+    @ObservationIgnored private let speaker = Speaker()
+
+    func pick(_ s: Double, hub: HubClient, voice: String?) {
+        Haptics.play(.click); saving = s; error = nil
+        Task {
+            error = await hub.setSpeed(s)
+            if error == nil, let voice, let d = await hub.speech("/v1/voices/\(voice)/sample") { _ = speaker.play(d) }
+            if error != nil { Haptics.play(.failure) }
+            saving = nil
+        }
+    }
+}
+
 /// The voices the Mac speaks in (Kokoro's English ones), British first: a tap plays a sample line in that voice and
 /// makes it this agent's.
 struct AgentVoices: View {

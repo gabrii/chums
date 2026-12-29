@@ -86,6 +86,32 @@ ok(v.kind === 'verdict', `spoken "yes" -> ${v.echo}`)
 const verdict = await waitFor(m => m.method === 'notifications/claude/channel/permission')
 ok(verdict.params.request_id === 'abcde' && verdict.params.behavior === 'allow', 'session received allow verdict')
 
+// chums_soul: this session isn't one of the agents, so it has no soul to change; and the tool says so
+send({ id: 20, method: 'tools/list' })
+const listed = (await waitFor(m => m.id === 20)).result.tools
+ok(listed.map(t => t.name).join() === 'chums_reply,chums_show,chums_soul' && !listed.some(t => t.annotations), 'the session has its three tools')
+send({ id: 21, method: 'tools/call', params: { name: 'chums_soul', arguments: { voice: 'Dry.' } } })
+const noSoul = await waitFor(m => m.id === 21)
+ok(noSoul.result.isError && /isn't one of the agents/.test(noSoul.result.content[0].text), 'a session that is no agent is told it has no soul')
+// an agent's: the tool waits for the answer, and gives the agent its new soul
+{
+  const agent = spawn('node', [path.join(import.meta.dirname, '../channel/chums-channel.mjs')], { env: { ...process.env, HOME: home, CHUMS_NAME: 'peeps' }, stdio: ['pipe', 'pipe', 'inherit'], cwd: os.tmpdir() })
+  readline.createInterface({ input: agent.stdout }).on('line', l => { const m = JSON.parse(l); if (m.id) inbox.push({ ...m, id: `peeps-${m.id}` }) })
+  const tell = m => agent.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n')
+  tell({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude-code', version: '0' } } })
+  await waitFor(m => m.id === 'peeps-1'); tell({ method: 'notifications/initialized' }); await sleep(800)
+  tell({ id: 2, method: 'tools/call', params: { name: 'chums_soul', arguments: { voice: 'Dry. No small talk.' } } })
+  await sleep(400)
+  const card = (await watch('/v1/state')).approvals.find(a => a.tool === 'Soul')
+  ok(card && !inbox.some(m => m.id === 'peeps-2'), 'an agent asks to change its soul: a card, and its tool waits')
+  await watch('/v1/verdict', { requestId: card.requestId, behavior: 'allow' })
+  const got = (await waitFor(m => m.id === 'peeps-2')).result
+  ok(!got.isError && /allowed it/.test(got.content[0].text) && /voice: Dry\. No small talk\./.test(got.content[0].text), 'allowed: the tool returns its new soul')
+  tell({ id: 3, method: 'tools/call', params: { name: 'chums_soul', arguments: {} } })
+  ok(/^Your soul now .*voice 90/.test((await waitFor(m => m.id === 'peeps-3')).result.content[0].text), 'with no parts, it returns the soul and its limits')
+  agent.stdin.end(); await sleep(300)
+}
+
 const f = await watch('/v1/say', { text: 'Tell the chalmtest session to open a pull request' })
 ok(f.kind === 'order' && f.target === 'chumstest', `misheard name still routes: ${f.echo}`)
 await waitFor(m => m.method === 'notifications/claude/channel')

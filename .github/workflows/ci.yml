@@ -43,6 +43,8 @@ jobs:
         run: node tools/test-runtimes.mjs
       - name: Tunnel test (private unless --public, against a stand-in for tailscale)
         run: node tools/test-tunnel.mjs
+      - name: Pace test (the watch's battery rules, compiled for the Mac)
+        run: node tools/test-pace.mjs
 
   app-build:
     name: Watch and iPhone apps build (Simulator, unsigned)

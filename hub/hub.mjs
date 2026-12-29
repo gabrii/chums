@@ -16,7 +16,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, execFile } from 'node:child_process'
 import { startRunners, startRunner, runByHub, spokenLine } from './runtimes.mjs'
-import { OWNER, Owner, PAGE_GUIDE, wordsFor } from './standing.mjs'
+import { OWNER, Owner, PAGE_GUIDE, PHONE_WORDS, wordsFor } from './standing.mjs'
 
 const CONFIG_DIR = path.join(os.homedir(), '.chums')
 const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json')
@@ -243,24 +243,33 @@ If it's unclear what's wanted, or it isn't about this agent's soul, answer {"cla
   return { proposal: id, summary: proposals.get(id).summary, soul: { ...cur, ...changes } }
 }
 
-const saveSoul = (agentId, proposalId) => serially(async () => {
+async function saveSoul(agentId, proposalId) {
   const p = proposals.get(proposalId)
   if (!p || p.agent !== agentId) throw Object.assign(new Error('That change is no longer open. Say it again.'), { code: 409 })
-  if (p.base !== soulRev(agentId)) { proposals.delete(proposalId); throw Object.assign(new Error('The soul changed since. Say it again.'), { code: 409 }) }
   proposals.delete(proposalId)
-  fs.writeFileSync(soulFile(agentId), renderSoul({ ...soulOf(agentId), ...p.changes }))
-  await git('add', `${agentId}.md`); await git('commit', '-q', '-m', `${agentId}: ${p.summary || 'changed'}`)
-  log('soul saved:', agentId, p.summary); bump()
+  return applySoul(agentId, p)
+}
+/// Write a change that was agreed to, unless the soul isn't the one it was made for any more.
+const applySoul = (agentId, { base, changes, summary }) => serially(async () => {
+  if (base !== soulRev(agentId)) throw Object.assign(new Error('The soul changed since. Say it again.'), { code: 409 })
+  fs.writeFileSync(soulFile(agentId), renderSoul({ ...soulOf(agentId), ...changes }))
+  await git('add', `${agentId}.md`); await git('commit', '-q', '-m', `${agentId}: ${summary || 'changed'}`)
+  log('soul saved:', agentId, summary); bump()
   return soulCard(agentId)
 })
 
-/// One part of a soul, written as it is (the iPhone edits them one at a time; no model in between).
-const setSoul = (agentId, field, value) => serially(async () => {
-  if (!['name', 'owns', 'refers', 'voice', 'body'].includes(field)) throw Object.assign(new Error('No such part.'), { code: 400 })
+/// A part of a soul as it's kept: one line, but for the notes. Throws when there's no such part or it doesn't fit.
+function soulPart(field, value) {
+  if (!Object.hasOwn(SOUL_FIELDS, field)) throw Object.assign(new Error('No such part.'), { code: 400 })
   const v = String(value ?? '').replace(/\r/g, '').replace(field === 'body' ? /(?!)/ : /\n/g, ' ').trim()
   if (field === 'name' && !v) throw Object.assign(new Error('It needs a name.'), { code: 400 })
   if (v.length > SOUL_FIELDS[field]) throw Object.assign(new Error(`That's longer than ${SOUL_FIELDS[field]} characters.`), { code: 400 })
-  const cur = soulOf(agentId)
+  return v
+}
+
+/// One part of a soul, written as it is (the iPhone edits them one at a time; no model in between).
+const setSoul = (agentId, field, value) => serially(async () => {
+  const v = soulPart(field, value), cur = soulOf(agentId)
   if ((cur[field] ?? '') === v) return soulCard(agentId)
   fs.writeFileSync(soulFile(agentId), renderSoul({ ...cur, [field]: v }))
   await git('add', `${agentId}.md`); await git('commit', '-q', '-m', `${agentId}: ${field} set`)
@@ -277,6 +286,89 @@ const undoSoul = agentId => serially(async () => {
   log('soul undone:', agentId); bump()
   return soulCard(agentId)
 })
+
+// An agent's own change to its soul (its chums_soul tool): the owner allows or denies it like a command, on a card on the
+// watch and the iPhone or with a spoken yes or no, and nothing is saved before that. What the card shows and the agent
+// says is made here from the change itself, never from the agent's words about it.
+const PART_NAMES = { name: 'Name', owns: 'What it does', refers: 'Hands off', voice: 'How it talks', body: 'Notes' }   // as the apps call them
+const SOUL_WAIT = 45_000                                           // how long the tool waits for the answer: under Codex's 60 s for a tool
+/// The lines a change to the notes takes out and puts in.
+function noteLines(was, now) {
+  const lines = t => (t ?? '').split('\n').map(l => l.trim()).filter(Boolean), a = lines(was), b = lines(now)
+  return { out: a.filter(l => !b.includes(l)), put: b.filter(l => !a.includes(l)) }
+}
+/// The change as the agent says it, for ears: every new word of it, or that it's too long to say.
+function saySoul(cur, changes) {
+  const parts = Object.entries(changes).map(([k, v]) => {
+    if (k === 'name') return `be called ${v}`
+    if (k !== 'body') {
+      const to = { owns: 'look after this', refers: 'hand this off', voice: 'talk like this' }[k]
+      return v ? `${to}: “${v}”` : { owns: 'look after nothing in particular', refers: 'hand nothing off', voice: 'have no set way of talking' }[k]
+    }
+    const { out, put } = noteLines(cur.body, v), q = l => `“${l.join(' ')}”`
+    if (!out.length && !put.length) return 'put my notes in another order'
+    return [put.length ? `add to my notes: ${q(put)}` : '', out.length ? `take out of my notes: ${q(out)}` : ''].filter(Boolean).join(', and ')
+  })
+  const line = `I'd like to ${parts.join('. And to ')}. Allow it?`.replace(/([.!?])”\./g, '$1”')
+  if (line.split(/\s+/).length <= PHONE_WORDS) return line
+  return `I'd like to change my soul: ${Object.keys(changes).map(k => PART_NAMES[k].toLowerCase()).join(', ')}. It's too long to say. The iPhone shows all of it. Allow it?`
+}
+/// The change as the iPhone's card shows it, whole: each part, the old lines with − and the new ones with +.
+function diffSoul(cur, changes) {
+  return Object.entries(changes).map(([k, v]) => {
+    const { out, put } = k === 'body' ? noteLines(cur.body, v) : { out: cur[k] ? [cur[k]] : [], put: v ? [v] : [] }
+    return [PART_NAMES[k], ...out.map(l => `− ${l}`), ...put.map(l => `+ ${l}`), ...(out.length || put.length ? [] : ['(another order)'])].join('\n')
+  }).join('\n\n')
+}
+/// The card for a change an agent proposes, and its answer: allowed, denied, stale, said (the owner said something else
+/// instead: it comes as the next order), replaced (by a newer one), later (no answer yet: the card stays).
+async function askSoul(s, wanted) {
+  const a = agentNamed(s.name)
+  if (!a) throw Object.assign(new Error("This session isn't one of the agents, so it has no soul."), { code: 400 })
+  const cur = soulOf(a.id), limits = SOUL_FIELDS, changes = {}
+  for (const [k, v] of Object.entries(wanted ?? {})) {
+    if (v == null) continue
+    try { const now = soulPart(k, v); if (now !== (cur[k] ?? '')) changes[k] = now }
+    catch (e) { throw Object.assign(new Error(`${k}: ${e.message}`), { code: 400 }) }
+  }
+  if (!Object.keys(changes).length) return { result: Object.keys(wanted ?? {}).length ? 'same' : 'read', soul: renderSoul(cur), limits }
+  for (const [id, old] of approvals) if (old.soul && old.sessionId === s.id) { approvals.delete(id); old.answer('replaced') }
+  const first = Object.entries(changes)[0], requestId = `soul-${crypto.randomBytes(6).toString('hex')}`
+  const gist = first[0] === 'body' ? noteLines(cur.body, first[1]).put.join(' ') || 'shorter' : first[1] || 'nothing'
+  const summary = `${PART_NAMES[first[0]]}: ${gist}`.slice(0, 160)
+  const answer = new Promise(resolve => {
+    approvals.set(requestId, {
+      requestId, sessionId: s.id, session: s.name, tool: 'Soul', summary, preview: diffSoul(cur, changes),
+      description: Object.keys(changes).map(k => PART_NAMES[k]).join(', '), at: Date.now(),
+      soul: { base: soulRev(a.id), changes, summary }, answer: resolve,
+    })
+  })
+  s.status = 'waiting'
+  log('soul change?', a.id, Object.keys(changes).join(', ')); bump()
+  // the watch's card has room for a few words, so the agent says the change itself (no notification: the card sends one)
+  say(saySoul(cur, changes), s.name, 'info', s.replyTo ? { device: s.replyTo } : {})
+  const card = approvals.get(requestId)
+  let t
+  card.waiting = true
+  const result = await Promise.race([answer, new Promise(r => { t = setTimeout(r, SOUL_WAIT, 'later') })])
+  clearTimeout(t); card.waiting = false
+  return { result, soul: renderSoul(soulOf(a.id)), limits }
+}
+/// Allow or Deny on that card.
+async function answerSoul(a, behavior) {
+  const s = sessions.get(a.sessionId), name = soulOf(a.session).name
+  let result = 'denied', echo = `Denied. ${name} stays the same.`
+  if (behavior === 'allow') {
+    try { await applySoul(a.session, a.soul); result = 'allowed'; echo = `Allowed. ${name} changed its soul.` }
+    catch (e) { log('soul change not saved:', a.session, e.message); result = 'stale'; echo = `Not saved: ${name}'s soul changed since.` }
+  }
+  // the agent may have ended its turn while the card was up: then nothing is under way
+  if (s && !approvalsFor(s) && s.status === 'waiting') { if (a.waiting) s.status = 'working'; else rest(s) }
+  a.answer(result)
+  say(echo, 'Chums', 'verdict', { agent: a.session })
+  log('soul change', result, 'for', a.session)
+  return { kind: 'verdict', echo }
+}
 
 async function soulCard(agentId) {
   const s = soulOf(agentId)
@@ -339,6 +431,7 @@ function publicState() {
       id: s.id, name: s.name, lastLine: s.lastLine ?? null, subagents: s.subagents ?? 0, status: statusOf(s),
     })),
     runtimes: available(),          // what an agent can be switched to on this Mac
+    speed: ttsEngine() === 'watch' ? null : ttsSpeed(),      // how fast the Mac's voices talk; none when the apps read replies themselves
     // every agent, running or not: the watch's switcher and its "needs you" badge
     agents: agents.map(a => {
       const s = sessionOf(a.id)
@@ -609,6 +702,23 @@ const SPEECH_DIR = path.join(os.tmpdir(), 'chums-speech')
 fs.mkdirSync(SPEECH_DIR, { recursive: true })
 // cfg.tts = { engine: 'kokoro' }  the default when Kokoro is installed (bin/chums-setup): each agent its own voice
 //        or { engine: 'say', voice: 'Ava (Premium)' } / { engine: 'openai', … } (above), or { engine: 'watch' }
+// cfg.tts.speed = 1.2  every reply is played that much faster (or slower: 0.5 to 2) than its voice said it, at the same
+//                      pitch. It's done to the finished clip, so it works with every engine but the watch's own voice.
+const ttsSpeed = () => { const s = Number(cfg.tts?.speed ?? 1); return s > 0 ? Math.min(2, Math.max(0.5, s)) : 1 }
+/// Set in the apps, for every agent, and kept in config.json (read again first: you may have edited it since the start).
+function setSpeed(v) {
+  const speed = Math.round(Number(v) * 100) / 100
+  if (!(speed >= 0.5 && speed <= 2)) throw Object.assign(new Error('The speed goes from 0.5 to 2.'), { code: 400 })
+  if (speed !== 1 && !whichBin('ffmpeg')) throw Object.assign(new Error("It needs ffmpeg on your Mac: brew install ffmpeg."), { code: 503 })
+  let file
+  // (not the parser's message: it quotes the file, and the file holds the tokens)
+  try { file = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) } catch { throw Object.assign(new Error("Your Mac can't read ~/.chums/config.json."), { code: 500 }) }
+  file.tts = { ...file.tts, speed }
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(file, null, 2), { mode: 0o600 })
+  cfg.tts = { ...cfg.tts, speed }
+  log(`talking speed ${speed}`); bump()
+  return { speed }
+}
 const ttsEngine = () => cfg.tts?.engine ?? (fs.existsSync(KOKORO_PY) ? 'kokoro' : 'watch')
 const tts = {
   jobs: new Map(),                      // id -> Promise<file path | null>
@@ -620,11 +730,25 @@ const tts = {
   render(id, text, voice) {
     const out = path.join(SPEECH_DIR, `${id}.m4a`), t0 = Date.now(), e = ttsEngine()
     const job = (e === 'kokoro' ? this.kokoro(text, voice, out) : e === 'openai' ? this.openai(text, out) : this.say(text, out))
+      .then(() => this.atSpeed(out))
       .then(() => { log(`speech ${e}${e === 'kokoro' ? ` ${voice}` : ''} ${Date.now() - t0}ms`); this.data.set(id, fs.readFileSync(out)); return out })
       .catch(err => { log('speech failed:', err.message); return null })
     this.jobs.set(id, job)
     if (this.jobs.size > 60) { const [old] = this.jobs.keys(); this.jobs.delete(old); this.data.delete(old); fs.rm(path.join(SPEECH_DIR, `${old}.m4a`), () => {}) }
     return job
+  },
+  /// The clip, at the speed set. When that fails, it stays as it was: a reply at the normal speed is better than none.
+  async atSpeed(clip) {
+    const speed = ttsSpeed(), ffmpeg = whichBin('ffmpeg')
+    if (speed === 1) return
+    if (!ffmpeg) return log('speech speed: ffmpeg is not installed, so replies play at the normal speed (brew install ffmpeg)')
+    const wav = `${clip}.wav`, fast = `${clip}.fast.m4a`
+    try {
+      await run(ffmpeg, ['-loglevel', 'error', '-y', '-i', clip, '-filter:a', `atempo=${speed}`, wav], 10_000)
+      await run('/usr/bin/afconvert', ['-f', 'm4af', '-d', 'aac', '-b', '48000', wav, fast], 10_000)
+      fs.renameSync(fast, clip)
+    } catch (e) { log('speech speed failed:', e.message) }
+    for (const f of [wav, fast]) fs.rmSync(f, { force: true })
   },
   async kokoro(text, voice, out) {
     const r = await fetch(`http://127.0.0.1:${KOKORO_PORT}/speak`, { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -945,6 +1069,8 @@ function route(text, shownApproval = null, agentId = null, device = null, files 
     return { kind: 'ask', echo: line }
   }
 
+  // it's waiting on its soul change, and you said something else than yes or no: it hears that now
+  for (const a of approvals.values()) if (a.soul && a.sessionId === target.id) a.answer('said')
   const id = crypto.randomUUID()
   const attached = files.length ? `\n\nAttached (files on this Mac; read them): ${files.join(', ')}` : ''
   deliver(target, { type: 'order', text: soulPrefix(target) + text + attached, said: text, utteranceId: id, device: device ?? 'watch' })
@@ -1003,10 +1129,11 @@ function askApproval(s, requestId, tool, description, inputPreview) {
   bump()
 }
 
-function verdict(requestId, behavior) {
+async function verdict(requestId, behavior) {
   const a = approvals.get(requestId)
   if (!a) return { kind: 'verdict', echo: 'That request is already closed.' }
   approvals.delete(requestId)
+  if (a.soul) return answerSoul(a, behavior)
   const s = sessions.get(a.sessionId)
   if (s) {
     deliver(s, { type: 'verdict', requestId, behavior })
@@ -1201,6 +1328,14 @@ const handle = async (req, res) => {
       askApproval(s, request_id, tool_name, description, input_preview)
       return json(res, 200, { ok: true })
     }
+    // an agent reads its soul (no changes), or asks to change it: answered once the owner did, or after 45 s
+    if (p === '/channel/soul' && req.method === 'POST') {
+      const { sessionId, changes } = await readJSON(req)
+      const s = sessions.get(sessionId)
+      if (!s) return json(res, 404, { error: 'unknown session' })
+      try { return json(res, 200, await askSoul(s, changes)) }
+      catch (e) { return json(res, e.code === 400 ? 422 : 500, { error: e.message }) }
+    }
     if (p === '/channel/bye' && req.method === 'POST') {
       const { sessionId } = await readJSON(req)
       for (const [id, a] of approvals) if (a.sessionId === sessionId) approvals.delete(id)
@@ -1250,7 +1385,14 @@ const handle = async (req, res) => {
       if (url.searchParams.has('screen') && Date.now() - (globalThis.lastPollLog ?? 0) > 60_000) { globalThis.lastPollLog = Date.now(); log('watch poll from', req.socket.remoteAddress, 'screen', oneLine(url.searchParams.get('screen'), 12), 'keyring', oneLine(url.searchParams.get('keyring'), 12)) }
       const since = Number(url.searchParams.get('since') ?? 0)
       if (since === rev) {
-        await new Promise(r => { const done = () => { stateWaiters.delete(done); r() }; stateWaiters.add(done); setTimeout(done, 20_000) })
+        // nothing new: the answer waits for a change, 20 s, or as long as the app asks for (up to 60 s)
+        const wait = Math.min(60, Math.max(1, Number(url.searchParams.get('wait')) || 20))
+        await new Promise(r => {
+          const done = () => { clearTimeout(t); stateWaiters.delete(done); r() }
+          const t = setTimeout(done, wait * 1000)
+          stateWaiters.add(done)
+          res.on('close', done)                    // the watch gave up on it
+        })
       }
       // a line new to this watch carries its voice (base64 m4a), so it plays without a second request
       const st = publicState()
@@ -1276,7 +1418,7 @@ const handle = async (req, res) => {
       // shaping an agent's soul: what was said becomes a proposed change to see and save
       if (req.headers['x-chums-soul']) return json(res, 200, { transcript: text, ...(await soulFromVoice(req.headers['x-chums-soul'], text)) })
       // the approval card on the watch while it recorded, and the agent it was talking to when it started
-      const r = route(text, req.headers['x-chums-approval'] || null, req.headers['x-chums-agent'] || null, deviceOf(req.headers['x-chums-device']))
+      const r = await route(text, req.headers['x-chums-approval'] || null, req.headers['x-chums-agent'] || null, deviceOf(req.headers['x-chums-device']))
       log(`utterance ${buf.length}B stt=${t1 - t0}ms:`, JSON.stringify(text), '->', r.kind)
       return json(res, 200, { transcript: text, ...r, sttMs: t1 - t0 })
     }
@@ -1286,7 +1428,7 @@ const handle = async (req, res) => {
       const text = typeof body.text === 'string' ? body.text.slice(0, 4000) : body.text   // a message, not a document
       if (soul) return json(res, 200, { transcript: text, ...(await soulFromVoice(soul, String(text ?? ''))) })
       const paths = uploaded(files), shown = paths.map(artifactFor).filter(Boolean)
-      return json(res, 200, { transcript: text, ...route(String(text ?? ''), approval ?? null, agent ?? null, deviceOf(device), paths, shown) })
+      return json(res, 200, { transcript: text, ...await route(String(text ?? ''), approval ?? null, agent ?? null, deviceOf(device), paths, shown) })
     }
     if (p === '/v1/focus' && req.method === 'POST') {                 // the agent the iPhone shows now
       const { agent } = await readJSON(req)
@@ -1311,12 +1453,21 @@ const handle = async (req, res) => {
     }
     // the voices an agent can have, a sample of one, and an agent's (chosen on its soul screen)
     if (p === '/v1/voices' && req.method === 'GET') return json(res, 200, { engine: ttsEngine(), ready: tts.enabled(), voices: ENGLISH_VOICES })
+    if (p === '/v1/speed' && req.method === 'POST') {
+      const { speed } = await readJSON(req)
+      try { return json(res, 200, setSpeed(speed)) } catch (e) { return json(res, e.code ?? 500, { error: e.message }) }
+    }
     const sample = p.match(/^\/v1\/voices\/([a-z]{2}_[a-z]+)\/sample$/)
     if (sample && req.method === 'GET') {
       if (ttsEngine() !== 'kokoro' || !kokoro.ready) return json(res, 503, { error: "The voices aren't running on your Mac." })
       if (!ENGLISH_VOICES.some(v => v.id === sample[1])) return json(res, 404, { error: 'no such voice' })
-      const out = path.join(SPEECH_DIR, `sample-${sample[1]}.m4a`)
-      if (!fs.existsSync(out)) await tts.kokoro('Two tests failed in the cart. Want me to fix them?', sample[1], out)
+      const out = path.join(SPEECH_DIR, `sample-${sample[1]}-${ttsSpeed()}x.m4a`)
+      if (!fs.existsSync(out)) {
+        const made = path.join(SPEECH_DIR, `sample-${crypto.randomUUID()}.m4a`)      // in place only once it's whole
+        await tts.kokoro('Two tests failed in the cart. Want me to fix them?', sample[1], made)
+        await tts.atSpeed(made)
+        fs.renameSync(made, out)
+      }
       return sendFile(res, out, 'audio/mp4')
     }
     const voicePath = p.match(/^\/v1\/agents\/([a-z0-9-]+)\/voice$/)
@@ -1354,7 +1505,7 @@ const handle = async (req, res) => {
     }
     if (p === '/v1/verdict' && req.method === 'POST') {
       const { requestId, behavior } = await readJSON(req)
-      return json(res, 200, verdict(requestId, behavior === 'allow' ? 'allow' : 'deny'))
+      return json(res, 200, await verdict(requestId, behavior === 'allow' ? 'allow' : 'deny'))
     }
 
     json(res, 404, { error: 'not found' })

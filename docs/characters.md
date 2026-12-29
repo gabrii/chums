@@ -61,7 +61,8 @@ records the Simulator's screen. `tools/readme-loops.sh` renders each character's
 ## Adding a character
 
 1. Add a case to `CharacterKind` in `app/ChumsWatch/Rig/RigCore.swift`, with its name. If it plays frames (like
-   Stretch, Crunch and Nana), make `framed` true for it there too: the screen then draws at 30 frames a second.
+   Stretch, Crunch and Nana), make `framed` true for it there too: the screen then draws at 30
+   frames a second, or 10 at rest.
 2. Draw it in a `<Name>Stage.swift` (see `RayStage.swift`) and return it from the stage switch in `Rig/Rig.swift`.
 3. Add its id to `LOOKS` and `LOOK_NAMES` in `hub/hub.mjs`, a voice in `VOICES` there (else it gets `af_heart`), to
    `looks` in `app/ChumsWatch/Soul.swift`, and to `order` in `app/ChumsPhoneShared/WidgetHub.swift` (the widgets' order).

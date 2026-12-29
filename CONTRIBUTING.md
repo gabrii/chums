@@ -48,13 +48,14 @@ bin/chums-doctor       # read-only check of the whole chain
 ## Tests
 
 ```bash
-npm test                                         # all five below, with no model calls
+npm test                                         # all of these, with no model calls
 node tools/test-channel.mjs                      # hub + channel, no Claude Code needed
 node tools/test-hub.mjs                          # hub routing, approvals, artifacts, agents, souls
 CHUMS_TEST_NO_MODEL=1 node tools/test-hub.mjs    # the same without the soul-editor checks (they call a model)
 node tools/test-artifacts.mjs                    # every kind of file shown as a picture, and the iPhone's routes to them
 node tools/test-runtimes.mjs                     # the Codex, Copilot and ACP drivers against stand-ins
 node tools/test-tunnel.mjs                       # bin/chums-tunnel is private unless told otherwise, against a stand-in
+node tools/test-pace.mjs                         # when the watch spends battery and when it rests (needs swiftc)
 ```
 
 Every command in `bin/` prints what it does and its options with `--help`.
