@@ -83,7 +83,7 @@ If the watch token may have leaked (a lost watch, a shared build, a log or scree
 5. Restart the Claude Code sessions so the channel and hooks read the new `token`: `bin/chums-agents install` for the
    background agents, and any `bin/chums-claude` session in a terminal. Codex agents restart with the hub.
 
-To cut off every device at once: `tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`. To take the watch
+To cut off every device at once: `$(brew --prefix tailscale)/bin/tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`. To take the watch
 API off the internet but keep it for your own devices: `bin/chums-tunnel`.
 
 ## Things to know

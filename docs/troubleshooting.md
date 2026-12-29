@@ -275,6 +275,16 @@ the iPhone, a router or a carrier) can keep the "no such name" answer for a whil
 addresses and the Mac still fails, flush its cache: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`.
 On the iPhone, turn airplane mode on and off.
 
+### tailscale says "operation not permitted" for Chums' socket
+
+The Tailscale app is installed too, and the `tailscale` command on your PATH is the app's. macOS sandboxes the app, so
+its command can't open the socket of Chums' own tailscaled. The scripts use the command installed with `tailscaled`;
+in a terminal, use it by its path. The app's connection and account aren't touched:
+
+```bash
+$(brew --prefix tailscale)/bin/tailscale --socket ~/.chums/tailscale/tailscaled.sock status
+```
+
 ### bin/chums-tunnel waits at a link
 
 **Symptom:** `bin/chums-tunnel` prints a `login.tailscale.com` link and doesn't finish.

@@ -28,11 +28,18 @@ else if (a[1] === 'status') console.log(process.env.GARBLED ? 'not json' : JSON.
 else if (a[0] === 'serve') write({ ...read(), ...web(a.at(-1)) })
 else if (a[0] === 'funnel') write({ ...web(a.at(-1)), ...open })
 `
-function tunnel(args, { before = {}, env = {} } = {}) {
+function tunnel(args, { before = {}, env = {}, app = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chums-tunnel-')), bin = path.join(home, 'bin'), state = path.join(home, 'state.json')
   try {
     fs.mkdirSync(bin); fs.mkdirSync(path.join(home, '.chums'))
-    for (const c of ['tailscale', 'tailscaled']) fs.writeFileSync(path.join(bin, c), STAND_IN, { mode: 0o755 })
+    // app: the Tailscale app's command comes first on PATH, and tailscaled is a link to where Homebrew keeps both
+    const kept = app ? path.join(home, 'Cellar') : bin
+    fs.mkdirSync(kept, { recursive: true })
+    for (const c of ['tailscale', 'tailscaled']) fs.writeFileSync(path.join(kept, c), STAND_IN, { mode: 0o755 })
+    if (app) {
+      fs.symlinkSync(path.join(kept, 'tailscaled'), path.join(bin, 'tailscaled'))
+      fs.writeFileSync(path.join(bin, 'tailscale'), '#!/bin/sh\necho "connect: operation not permitted" >&2; exit 1\n', { mode: 0o755 })
+    }
     fs.writeFileSync(state, JSON.stringify(before))
     const config = path.join(home, '.chums/config.json')
     fs.writeFileSync(config, JSON.stringify({ publicPort: 7999, watchToken: 'kept' }), { mode: 0o600 })
@@ -57,6 +64,9 @@ const fresh = tunnel([])
 ok(fresh.code === 0 && !fresh.open && fresh.proxy === 'http://127.0.0.1:7999', `with no option the hub is served privately (${fresh.code === 0 ? fresh.proxy : fresh.out})`)
 ok(!/^funnel/m.test(fresh.ran), 'and Funnel is never called')
 ok(fresh.config.publicURL === `https://${HOST}` && fresh.config.watchToken === 'kept' && fresh.mode === 0o600, 'the address is stored, the rest of config.json and its mode are kept')
+
+const app = tunnel([], { app: true })
+ok(app.code === 0 && !app.open && app.proxy === 'http://127.0.0.1:7999', `with the Tailscale app's command on PATH, it uses the one installed with tailscaled (${app.code === 0 ? 'served' : app.out.trim().split('\n').at(-1)})`)
 
 const was = tunnel([], { before: FUNNELED })
 ok(was.code === 0 && !was.open && was.proxy === 'http://127.0.0.1:7999', 'Funnel remembered from before is turned off')

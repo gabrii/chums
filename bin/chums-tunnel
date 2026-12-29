@@ -21,8 +21,11 @@ chums_need tailscale "Install it with: brew install tailscale (the open-source C
 chums_need tailscaled "Install it with: brew install tailscale"
 chums_need_config
 DIR=~/.chums/tailscale; SOCK=$DIR/tailscaled.sock; mkdir -p $DIR
+# The CLI installed with tailscaled, not the first "tailscale" on PATH: that can be the Tailscale app's, which macOS
+# sandboxes, so it can't open this socket ("operation not permitted").
+CLI=${${:-$(command -v tailscaled)}:A:h}/tailscale; [[ -x $CLI ]] || CLI=tailscale
 # not a function: zsh skips the EXIT trap below when set -e stops the script inside one
-ts=(tailscale --socket="$SOCK")
+ts=($CLI --socket="$SOCK")
 # funnel_on: whether anything on this machine is open to the internet. An answer it can't read counts as open.
 funnel_on() {
   $ts serve status --json | python3 -c 'import json,sys
@@ -57,7 +60,7 @@ else
   $ts serve --bg $PORT
   if funnel_on; then
     $ts serve reset
-    chums_die "Tailscale still had the hub open to the internet, so it now serves nothing. See: tailscale --socket $SOCK serve status"
+    chums_die "Tailscale still had the hub open to the internet, so it now serves nothing. See: $CLI --socket $SOCK serve status"
   fi
   trap - EXIT INT TERM HUP
 fi

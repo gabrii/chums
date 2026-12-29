@@ -679,7 +679,7 @@ the chain.
 1. Stop the hub.
 2. For each LaunchAgent in `~/Library/LaunchAgents/dev.chums.*`: `launchctl bootout gui/$UID/<label>`, then delete
    the plist.
-3. Take the watch API off Tailscale: `tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`, and
+3. Take the watch API off Tailscale: `$(brew --prefix tailscale)/bin/tailscale --socket ~/.chums/tailscale/tailscaled.sock serve reset`, and
    remove the `chums-hub` machine in the Tailscale admin console.
 4. Delete `~/.chums` and `~/Applications/Chums.app`, then remove Chums from System Settings › Privacy & Security
    (Full Disk Access, Screen & System Audio Recording, Accessibility, Automation).

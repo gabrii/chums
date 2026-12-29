@@ -176,6 +176,9 @@ else: fail('ffmpeg is not installed (the hub converts each clip with it before t
 
 ts, ts_on_path = find('tailscale')
 tsd = find('tailscaled')[0]
+# the CLI installed with tailscaled, as in bin/chums-tunnel: the Tailscale app's can't open Chums' socket
+ts_own = os.path.join(os.path.dirname(os.path.realpath(tsd)), 'tailscale') if tsd else ''
+if os.access(ts_own, os.X_OK): ts = ts_own
 if ts and tsd:
     tv = version(run([ts, 'version'], timeout=10)[1])
     if tv and tv < (1, 52): fail(f'Tailscale {vstr(tv)} is too old: bin/chums-tunnel needs 1.52 or later', 'brew upgrade tailscale')
@@ -510,7 +513,7 @@ elif url and cfg and cfg.get('watchToken'):
              'if public DNS already resolves it, flush this Mac\'s cache: sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder')
     elif rc != 127:
         fail(f'{url}/v1/ping failed: {err or f"HTTP {code}"}',
-             ['tailscale --socket ~/.chums/tailscale/tailscaled.sock funnel status shows what Funnel serves',
+             [f'{ts} --socket ~/.chums/tailscale/tailscaled.sock funnel status shows what Funnel serves',
               'the first HTTPS request to a new name waits while Tailscale gets its certificate; try again in a minute'])
 elif cfg:
     note('skipped the internet check: no public URL yet')
